@@ -1,0 +1,25 @@
+{
+  "name": "tokenswap",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "packageManager": "pnpm@10.20.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint packages/shared/src packages/backend/src packages/frontend/src",
+    "test": "pnpm --filter tokenswap-shared test",
+    "build:shared": "pnpm --filter tokenswap-shared build",
+    "build": "pnpm build:shared && caido-dev build",
+    "watch": "pnpm build:shared && caido-dev watch"
+  },
+  "devDependencies": {
+    "@caido-community/dev": "0.1.7",
+    "@caido/eslint-config": "0.11.0",
+    "@caido/tokens": "0.1.0",
+    "@tailwindcss/vite": "4.3.3",
+    "@vitejs/plugin-vue": "5.2.1",
+    "eslint": "9.29.0",
+    "tailwindcss": "4.3.3",
+    "typescript": "5.5.4"
+  }
+}

@@ -1,0 +1,81 @@
+/** The configuration model, shared by the backend and the frontend. */
+
+export type ExtractMethod = "regex" | "json" | "header";
+export type ReplaceLocation = "header" | "body" | "query";
+
+/** One request in the login sequence. `raw` may contain `{{VAR}}` holes. */
+export interface SequenceStep {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  tls: boolean;
+  raw: string;
+}
+
+/** How to pull one value out of a response, and what to name it. */
+export interface ExtractionRule {
+  id: string;
+  /** Variable name, referenced elsewhere as `{{name}}`, e.g. ACCESS_TOKEN. */
+  name: string;
+  method: ExtractMethod;
+  /** Regex source, JSON path, or header name, depending on `method`. */
+  pattern: string;
+  /** Which part of the response to read (ignored for the header method). */
+  from: "body" | "headers";
+  /** Index of the sequence step whose response to read; default: the last. */
+  step?: number;
+}
+
+/** Where to put a captured value in each outgoing request. */
+export interface ReplaceTarget {
+  location: ReplaceLocation;
+  /** Header name, query key, or JSON body key. */
+  name: string;
+  /** Value template, e.g. `Bearer {{ACCESS_TOKEN}}`. */
+  format: string;
+}
+
+/** When to obtain a fresh token. */
+export interface RefreshPolicy {
+  mode: "missing" | "interval";
+  /** For the interval mode: re-obtain after this many minutes. */
+  minutes?: number;
+}
+
+/** One host scope with its sequence, rules and replacements. */
+export interface Profile {
+  id: string;
+  name: string;
+  /** Hosts this profile applies to (also map them in Upstream Plugins). */
+  hosts: string[];
+  sequence: SequenceStep[];
+  rules: ExtractionRule[];
+  replace: ReplaceTarget[];
+  refresh: RefreshPolicy;
+}
+
+export interface Config {
+  profiles: Profile[];
+}
+
+export const emptyConfig = (): Config => ({ profiles: [] });
+
+/** One captured variable, as shown by a test run. Length is never revealed. */
+export interface TestRunVariable {
+  name: string;
+  /** A fixed-width mask, shown unless the user asks to reveal the value. */
+  masked: string;
+  /** The real value, present only when the user asked to reveal it. */
+  value?: string;
+}
+
+/** The result of running the login sequence once, for the Test run panel. */
+export interface TestRunResult {
+  ok: boolean;
+  /** A short, human message about what happened. */
+  message: string;
+  variables: TestRunVariable[];
+  /** A sample outgoing request with the values injected (masked by default). */
+  preview: string;
+}

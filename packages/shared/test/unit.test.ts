@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  applyTargets,
+  extractToken,
+  getHeader,
+  getJsonPath,
+  parseMessage,
+  parseResponse,
+  serializeMessage,
+  setHeader,
+  substituteVars,
+} from "../src";
+
+describe("parseMessage / serializeMessage", () => {
+  it("round-trips a CRLF request", () => {
+    const raw = "POST /a HTTP/1.1\r\nHost: api.shop.test\r\nX: 1\r\n\r\nbody=1";
+    const m = parseMessage(raw);
+    expect(m.startLine).toBe("POST /a HTTP/1.1");
+    expect(m.headers).toEqual([
+      ["Host", "api.shop.test"],
+      ["X", "1"],
+    ]);
+    expect(m.body).toBe("body=1");
+    expect(serializeMessage(m)).toBe(raw);
+  });
+
+  it("handles LF-only and missing body", () => {
+    const m = parseMessage("GET / HTTP/1.1\nHost: api.shop.test\n\n");
+    expect(m.eol).toBe("\n");
+    expect(m.body).toBe("");
+  });
+});
+
+describe("getHeader / setHeader", () => {
+  it("reads case-insensitively", () => {
+    const m = parseMessage("GET / HTTP/1.1\r\nAuthorization: Bearer x\r\n\r\n");
+    expect(getHeader(m, "authorization")).toBe("Bearer x");
+  });
+
+  it("replaces an existing header instead of adding a second", () => {
+    const m = parseMessage("GET / HTTP/1.1\r\nAuthorization: old\r\n\r\n");
+    setHeader(m, "authorization", "Bearer new");
+    expect(m.headers).toEqual([["Authorization", "Bearer new"]]);
+  });
+
+  it("removes duplicates and appends when missing", () => {
+    const m = parseMessage("GET / HTTP/1.1\r\nX: a\r\nX: b\r\n\r\n");
+    setHeader(m, "X", "c");
+    expect(m.headers).toEqual([["X", "c"]]);
+    setHeader(m, "Cookie", "session=1");
+    expect(getHeader(m, "cookie")).toBe("session=1");
+  });
+});
+
+describe("getJsonPath", () => {
+  it("reads dotted paths with or without $", () => {
+    const obj = { data: { accessToken: "t1" } };
+    expect(getJsonPath(obj, "$.data.accessToken")).toBe("t1");
+    expect(getJsonPath(obj, "data.accessToken")).toBe("t1");
+  });
+  it("reads array indexes", () => {
+    expect(getJsonPath({ tokens: [{ v: "a" }, { v: "b" }] }, "tokens[1].v")).toBe(
+      "b",
+    );
+  });
+  it("stringifies non-string leaves and misses gracefully", () => {
+    expect(getJsonPath({ n: 42 }, "n")).toBe("42");
+    expect(getJsonPath({ a: 1 }, "a.b")).toBeUndefined();
+    expect(getJsonPath({ a: { b: 1 } }, "a")).toBeUndefined();
+  });
+});
+
+describe("substituteVars", () => {
+  it("fills known names and empties unknown ones", () => {
+    expect(substituteVars("Bearer {{T}}", { T: "x" })).toBe("Bearer x");
+    expect(substituteVars("a {{ T }} b", { T: "x" })).toBe("a x b");
+    expect(substituteVars("v={{MISSING}}", {})).toBe("v=");
+  });
+});
+
+describe("extractToken", () => {
+  const resp = parseResponse(
+    "HTTP/1.1 200 OK\r\nSet-Cookie: session=abc; Path=/\r\n\r\n" +
+      JSON.stringify({ token: "jwt.body.sig" }),
+  );
+  it("reads a header by name", () => {
+    expect(
+      extractToken(
+        { id: "r", name: "C", method: "header", pattern: "set-cookie", from: "headers" },
+        resp,
+      ),
+    ).toBe("session=abc; Path=/");
+  });
+  it("uses regex capture group 1, else the whole match", () => {
+    expect(
+      extractToken(
+        { id: "r", name: "S", method: "regex", pattern: "session=([^;]+)", from: "headers" },
+        resp,
+      ),
+    ).toBe("abc");
+    expect(
+      extractToken(
+        { id: "r", name: "S", method: "regex", pattern: "jwt\\.[a-z]+\\.sig", from: "body" },
+        resp,
+      ),
+    ).toBe("jwt.body.sig");
+  });
+  it("reads a JSON path from the body", () => {
+    expect(
+      extractToken(
+        { id: "r", name: "T", method: "json", pattern: "$.token", from: "body" },
+        resp,
+      ),
+    ).toBe("jwt.body.sig");
+  });
+});
+
+describe("applyTargets", () => {
+  it("replaces a query parameter or adds it", () => {
+    const out = applyTargets(
+      "GET /search?q=1&token=old HTTP/1.1\r\nHost: api.shop.test\r\n\r\n",
+      [{ location: "query", name: "token", format: "{{T}}" }],
+      { T: "new" },
+    );
+    expect(parseMessage(out).startLine).toBe("GET /search?q=1&token=new HTTP/1.1");
+    const added = applyTargets(
+      "GET /search HTTP/1.1\r\nHost: api.shop.test\r\n\r\n",
+      [{ location: "query", name: "token", format: "{{T}}" }],
+      { T: "x" },
+    );
+    expect(parseMessage(added).startLine).toBe("GET /search?token=x HTTP/1.1");
+  });
+
+  it("sets a JSON body field and fixes Content-Length", () => {
+    const out = applyTargets(
+      'POST /a HTTP/1.1\r\nHost: api.shop.test\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}',
+      [{ location: "body", name: "token", format: "{{T}}" }],
+      { T: "z" },
+    );
+    const m = parseMessage(out);
+    expect(m.body).toBe('{"token":"z"}');
+    expect(getHeader(m, "content-length")).toBe("13");
+  });
+});

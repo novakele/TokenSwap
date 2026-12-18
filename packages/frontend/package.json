@@ -1,0 +1,22 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@caido/primevue": "0.5.1",
+    "@caido/tokens": "0.1.0",
+    "primevue": "4.1.0",
+    "shared": "workspace:tokenswap-shared@*",
+    "vue": "3.5.22"
+  },
+  "devDependencies": {
+    "@caido/sdk-frontend": "0.57.1",
+    "@caido/sdk-backend": "0.57.0",
+    "backend": "workspace:*",
+    "vue-tsc": "3.1.1"
+  }
+}

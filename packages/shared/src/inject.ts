@@ -1,0 +1,126 @@
+import {
+  type ParsedMessage,
+  parseMessage,
+  serializeMessage,
+  setHeader,
+} from "./http";
+import type { ReplaceTarget } from "./types";
+
+/** Replace every `{{VAR}}` with its value; unknown names become empty. */
+export function substituteVars(
+  text: string,
+  vars: Record<string, string>,
+): string {
+  return text.replace(
+    /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g,
+    (_, name: string) => vars[name] ?? "",
+  );
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** UTF-8 byte length of a string, without TextEncoder (kept platform-neutral). */
+function utf8Length(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff) {
+      n += 4;
+      i++;
+    } else n += 3;
+  }
+  return n;
+}
+
+/**
+ * Set or add a query parameter in a query string (no leading `?`), and return
+ * the new query string. Shared by the raw rewrite and the backend's
+ * `spec.setQuery`.
+ */
+export function upsertQuery(
+  query: string,
+  name: string,
+  value: string,
+): string {
+  const pairs = query === "" ? [] : query.split("&").filter((p) => p !== "");
+  const encoded = `${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
+  let replaced = false;
+  const out = pairs.map((p) => {
+    const key = p.split("=")[0] ?? "";
+    if (safeDecode(key) === name) {
+      replaced = true;
+      return encoded;
+    }
+    return p;
+  });
+  if (!replaced) out.push(encoded);
+  return out.join("&");
+}
+
+/**
+ * Set a top-level field in a JSON body and return the new body. If the body is
+ * not a JSON object it is returned unchanged.
+ */
+export function setJsonField(
+  body: string,
+  name: string,
+  value: string,
+): string {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(body);
+  } catch {
+    return body;
+  }
+  if (obj === null || typeof obj !== "object") return body;
+  (obj as Record<string, unknown>)[name] = value;
+  return JSON.stringify(obj);
+}
+
+function applyToPath(m: ParsedMessage, name: string, value: string): void {
+  const parts = m.startLine.split(" ");
+  const path = parts[1];
+  if (path === undefined) return;
+  const q = path.indexOf("?");
+  const base = q === -1 ? path : path.slice(0, q);
+  const query = q === -1 ? "" : path.slice(q + 1);
+  const next = upsertQuery(query, name, value);
+  parts[1] = next === "" ? base : `${base}?${next}`;
+  m.startLine = parts.join(" ");
+}
+
+/**
+ * Inject the captured values into one outgoing request, given as raw text,
+ * and return the new raw text. Used to build the "test run" preview, so the
+ * preview is exactly what the backend will send.
+ */
+export function applyTargets(
+  raw: string,
+  targets: readonly ReplaceTarget[],
+  vars: Record<string, string>,
+): string {
+  const m = parseMessage(raw);
+  for (const target of targets) {
+    const value = substituteVars(target.format, vars);
+    if (target.location === "header") {
+      setHeader(m, target.name, value);
+    } else if (target.location === "query") {
+      applyToPath(m, target.name, value);
+    } else {
+      const next = setJsonField(m.body, target.name, value);
+      if (next !== m.body) {
+        m.body = next;
+        setHeader(m, "Content-Length", String(utf8Length(next)));
+      }
+    }
+  }
+  return serializeMessage(m);
+}

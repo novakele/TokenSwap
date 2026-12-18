@@ -1,0 +1,15 @@
+@reference "tailwindcss/theme.css";
+@reference "@caido/tokens/tokens.css";
+
+@import "tailwindcss/utilities.css" source(none);
+
+@source "../";
+@source "../../node_modules/@caido/primevue/dist/primevue.mjs";
+
+@theme inline {
+  --radius-sm: var(--radius);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --text-sm: var(--text-caption);
+  --text-xl: var(--text-title);
+}
