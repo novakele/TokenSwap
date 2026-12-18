@@ -28,14 +28,15 @@ The build writes `dist/plugin_package.zip`. `pnpm build:shared` rebuilds `packag
 |---|---|
 | `packages/shared/src/types.ts` | The config model: `Profile`, `SequenceStep`, `ExtractionRule`, `ReplaceTarget`, `RefreshPolicy`, plus the `TestRunResult` shape |
 | `packages/shared/src/http.ts` | Parse/serialise raw HTTP messages as text; `parseResponse` into `{ status, headers, rawHeaders, body }`; case-insensitive `getHeader`/`setHeader` (set replaces duplicates) |
+| `packages/shared/src/config.ts` | `serializeConfig` / `parseConfig` / `coerceConfig`: the import/export file format and defensive validation (also used to read the stored blob) |
 | `packages/shared/src/jsonpath.ts` | A tiny JSON-path reader: `$.data.accessToken`, `a.b[0].c` |
 | `packages/shared/src/extract.ts` | `extractToken(rule, response)`: header name, regex (group 1 else whole match), or JSON path |
 | `packages/shared/src/inject.ts` | `substituteVars`, `upsertQuery`, `setJsonField`, and `applyTargets(raw, targets, vars)` which builds the exact bytes to send (used for the test-run preview) |
 | `packages/shared/src/engine.ts` | `runSequence(profile, send)`: sends each step (filling `{{VAR}}` from values captured so far), applies the rules for each step, returns the variables. `send` is injected, so the engine is pure and fully tested |
 | `packages/shared/src/detect.ts` | `detectFlows(exchanges)`: scans scope history, correlates a token issued in a response with where that exact value reappears in later requests, and returns ready-to-review `Profile`s (the "Detect from history" button). Also reconstructs multi-step sequences (refresh-token / CSRF chains, back-chained via value correlation and parameterised to `{{VAR}}`) and groups several tokens from one response (OIDC access + id) into one profile. Pure and tested |
 | `packages/shared/test/` | `unit.test.ts`, `auth-flows.test.ts` (OAuth2, JWT, refresh-token chaining, OpenID Connect, session cookie, CSRF), and `detect.test.ts` |
-| `packages/backend/src/index.ts` | Registers `getConfig`/`saveConfig`/`testRun`/`scanHistory` and the `onUpstream` hook; obtains tokens with `sdk.requests.send({ plugins: false })`; `scanHistory` reads in-scope history with `sdk.requests.query()`; caches per profile |
-| `packages/frontend/src/views/App.vue` | The config page: Scope, Login sequence, Extract, Replace, and the Test run panel |
+| `packages/backend/src/index.ts` | Registers `getConfig`/`saveConfig`/`testRun`/`scanHistory`, the `onUpstream` hook, and an `onInterceptResponse` hook (drops the cache on 401/403 when the profile opts in); obtains tokens with `sdk.requests.send({ plugins: false })`; `scanHistory` reads in-scope history with `sdk.requests.query()`; caches per profile |
+| `packages/frontend/src/views/App.vue` | The config page: a profile switcher with import/export, Scope + Detect (with a candidate picker), repeating Login sequence / Extract / Replace editors, Refresh (interval + on-401), and the Test run panel |
 | `packages/frontend/src/components/Switch.vue` | The one switch style (copied from BetterScreenshot) |
 | `caido.config.ts` | Plugin ID, version, author, bundling |
 
@@ -45,7 +46,7 @@ The build writes `dist/plugin_package.zip`. `pnpm build:shared` rebuilds `packag
 2. The backend makes sure it has fresh variables for that profile: it reuses the cached ones unless the refresh policy says to obtain again, otherwise it runs the login sequence with `sdk.requests.send(spec, { plugins: false, save: false })`. `plugins: false` is what stops TokenSwap re-triggering its own hook.
 3. Each captured value is injected into the outgoing request with `spec.setHeader` / `spec.setQuery` / `spec.setBody`, computed by `substituteVars` / `upsertQuery` / `setJsonField` from `shared` — the same functions the tested `applyTargets` preview uses.
 
-Config lives in the backend in memory. The frontend owns persistence (frontend `sdk.storage`) and pushes the whole config with `saveConfig` on load and after each change, so `onUpstream` always has the current rules.
+The frontend owns persistence: the config is stored in the plugin's own `sdk.storage` (a single JSON blob) and is the source of truth. On load the frontend reads it, validates it with `coerceConfig`, and pushes it to the backend with `saveConfig`; on every save (and import) it writes `sdk.storage` and calls `saveConfig` again. The backend keeps the config in memory only (it has no storage of its own), so `onUpstream` always has the current rules.
 
 ## Caido APIs used
 
@@ -56,6 +57,8 @@ These type-check against `@caido/sdk-backend` / `@caido/sdk-frontend` 0.57 — t
 - `request.toSpec()`, `spec.setHeader` / `setQuery` (query without the leading `?`) / `setBody(new Body(...))`, `spec.getQuery()`, `spec.getBody()?.toText()`.
 - `sdk.requests.send(spec, { plugins: false, save: false })` → `{ response }`; `response.getRaw().toText()`.
 - `sdk.requests.query().filter('req.host.eq:"…"').first(n).execute()` → `{ items: [{ request, response? }] }`; `item.request.getRaw().toText()`.
+- `sdk.events.onInterceptResponse((sdk, request, response) => …)` — read-only; `response.getCode()` for the status, `request.getHost()` for the host.
+- Frontend `sdk.storage.get()` (a `JSONValue`) and `sdk.storage.set(value)` for persistence.
 - Imports: `caido:plugin` (`SDK`, `DefineAPI`) and `caido:utils` (`RequestSpec`, `Body`).
 - Note: the shared package stays platform-neutral (no `TextEncoder`/`TextDecoder`); use the SDK's `getRaw().toText()` and `utf8Length` in `inject.ts`.
 

@@ -66,6 +66,14 @@ export function upsertQuery(
 }
 
 /**
+ * Set or add a field in an `application/x-www-form-urlencoded` body and return
+ * the new body. Reuses the query logic, since the encoding is the same.
+ */
+export function upsertForm(body: string, name: string, value: string): string {
+  return upsertQuery(body, name, value);
+}
+
+/**
  * Set a top-level field in a JSON body and return the new body. If the body is
  * not a JSON object it is returned unchanged.
  */
@@ -115,7 +123,10 @@ export function applyTargets(
     } else if (target.location === "query") {
       applyToPath(m, target.name, value);
     } else {
-      const next = setJsonField(m.body, target.name, value);
+      const next =
+        target.location === "form"
+          ? upsertForm(m.body, target.name, value)
+          : setJsonField(m.body, target.name, value);
       if (next !== m.body) {
         m.body = next;
         setHeader(m, "Content-Length", String(utf8Length(next)));

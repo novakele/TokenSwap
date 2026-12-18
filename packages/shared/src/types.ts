@@ -1,7 +1,7 @@
 /** The configuration model, shared by the backend and the frontend. */
 
 export type ExtractMethod = "regex" | "json" | "header";
-export type ReplaceLocation = "header" | "body" | "query";
+export type ReplaceLocation = "header" | "body" | "query" | "form";
 
 /** One request in the login sequence. `raw` may contain `{{VAR}}` holes. */
 export interface SequenceStep {
@@ -30,7 +30,7 @@ export interface ExtractionRule {
 /** Where to put a captured value in each outgoing request. */
 export interface ReplaceTarget {
   location: ReplaceLocation;
-  /** Header name, query key, or JSON body key. */
+  /** Header name, query key, JSON body key, or form field name. */
   name: string;
   /** Value template, e.g. `Bearer {{ACCESS_TOKEN}}`. */
   format: string;
@@ -41,6 +41,9 @@ export interface RefreshPolicy {
   mode: "missing" | "interval";
   /** For the interval mode: re-obtain after this many minutes. */
   minutes?: number;
+  /** Also drop the cached token when the host answers 401/403, so the next
+   * request obtains a fresh one. */
+  onUnauthorized?: boolean;
 }
 
 /** One host scope with its sequence, rules and replacements. */

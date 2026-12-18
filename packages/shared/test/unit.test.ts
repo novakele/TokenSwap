@@ -10,7 +10,34 @@ import {
   serializeMessage,
   setHeader,
   substituteVars,
+  upsertForm,
 } from "../src";
+
+describe("form-urlencoded injection", () => {
+  it("upsertForm replaces an existing field and encodes the value", () => {
+    expect(upsertForm("grant_type=refresh_token&refresh_token=old", "refresh_token", "n/w+x")).toBe(
+      "grant_type=refresh_token&refresh_token=n%2Fw%2Bx",
+    );
+  });
+
+  it("upsertForm adds a missing field", () => {
+    expect(upsertForm("a=1", "b", "2")).toBe("a=1&b=2");
+  });
+
+  it("applyTargets injects into a form body and fixes Content-Length", () => {
+    const raw =
+      "POST /oauth/token HTTP/1.1\r\nHost: api.shop.test\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 9\r\n\r\ngrant=foo";
+    const out = applyTargets(
+      raw,
+      [{ location: "form", name: "refresh_token", format: "{{RT}}" }],
+      { RT: "abc123" },
+    );
+    expect(out).toContain("grant=foo&refresh_token=abc123");
+    expect(getHeader(parseMessage(out), "Content-Length")).toBe(
+      String(Buffer.byteLength("grant=foo&refresh_token=abc123")),
+    );
+  });
+});
 
 describe("parseMessage / serializeMessage", () => {
   it("round-trips a CRLF request", () => {

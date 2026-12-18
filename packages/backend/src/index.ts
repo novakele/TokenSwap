@@ -14,6 +14,7 @@ import {
   setJsonField,
   substituteVars,
   type TestRunResult,
+  upsertForm,
   upsertQuery,
 } from "shared";
 
@@ -188,9 +189,22 @@ export function init(sdk: SDK<API>) {
         spec.setQuery(upsertQuery(spec.getQuery(), target.name, value));
       } else {
         const body = spec.getBody()?.toText() ?? "";
-        spec.setBody(new Body(setJsonField(body, target.name, value)));
+        const next =
+          target.location === "form"
+            ? upsertForm(body, target.name, value)
+            : setJsonField(body, target.name, value);
+        spec.setBody(new Body(next));
       }
     }
     return spec;
+  });
+
+  // When a profile opts in, a 401/403 from its host drops the cached token so
+  // the next request obtains a fresh one. Read-only: it cannot change traffic.
+  sdk.events.onInterceptResponse((_sdk, request, response) => {
+    const profile = profileForHost(request.getHost());
+    if (!profile || profile.refresh.onUnauthorized !== true) return;
+    const code = response.getCode();
+    if (code === 401 || code === 403) cache.delete(profile.id);
   });
 }

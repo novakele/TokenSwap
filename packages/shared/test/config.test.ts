@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  type Config,
+  coerceConfig,
+  parseConfig,
+  serializeConfig,
+} from "../src";
+
+const sample: Config = {
+  profiles: [
+    {
+      id: "p1",
+      name: "Shop",
+      hosts: ["api.shop.test"],
+      sequence: [
+        {
+          id: "s1",
+          name: "Log in",
+          host: "api.shop.test",
+          port: 443,
+          tls: true,
+          raw: "POST /login HTTP/1.1\r\nHost: api.shop.test\r\n\r\n{}",
+        },
+      ],
+      rules: [
+        {
+          id: "r1",
+          name: "ACCESS_TOKEN",
+          method: "json",
+          pattern: "$.access_token",
+          from: "body",
+          step: 0,
+        },
+      ],
+      replace: [
+        { location: "header", name: "Authorization", format: "Bearer {{ACCESS_TOKEN}}" },
+        { location: "form", name: "token", format: "{{ACCESS_TOKEN}}" },
+      ],
+      refresh: { mode: "interval", minutes: 30, onUnauthorized: true },
+    },
+  ],
+};
+
+describe("config import/export", () => {
+  it("round-trips a config through serialize + parse", () => {
+    const restored = parseConfig(serializeConfig(sample));
+    expect(restored).toEqual(sample);
+  });
+
+  it("writes a versioned export envelope", () => {
+    const parsed: unknown = JSON.parse(serializeConfig(sample));
+    expect(parsed).toMatchObject({ format: "tokenswap", version: 1 });
+  });
+
+  it("coerces a bare { profiles } object (e.g. from storage)", () => {
+    const restored = coerceConfig({ profiles: sample.profiles });
+    expect(restored.profiles[0]?.id).toBe("p1");
+  });
+
+  it("rejects non-JSON text", () => {
+    expect(() => parseConfig("not json {")).toThrow(/valid JSON/);
+  });
+
+  it("rejects an object with no profiles array", () => {
+    expect(() => coerceConfig({ foo: 1 })).toThrow(/profiles/);
+  });
+
+  it("rejects a profile with a bad replacement location", () => {
+    const bad = {
+      profiles: [
+        {
+          id: "x",
+          name: "x",
+          hosts: ["h"],
+          sequence: [],
+          rules: [],
+          replace: [{ location: "cookie", name: "a", format: "b" }],
+          refresh: { mode: "missing" },
+        },
+      ],
+    };
+    expect(() => coerceConfig(bad)).toThrow(/location/);
+  });
+});

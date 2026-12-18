@@ -1,0 +1,143 @@
+import {
+  type Config,
+  emptyConfig,
+  type ExtractionRule,
+  type Profile,
+  type ReplaceTarget,
+  type SequenceStep,
+} from "./types";
+
+/** Current export-file format. Bumped only if the shape changes. */
+const EXPORT_VERSION = 1;
+
+interface ExportFile {
+  format: "tokenswap";
+  version: number;
+  profiles: Profile[];
+}
+
+/** Serialise the whole config to a stable, pretty JSON export file. */
+export function serializeConfig(config: Config): string {
+  const file: ExportFile = {
+    format: "tokenswap",
+    version: EXPORT_VERSION,
+    profiles: config.profiles,
+  };
+  return JSON.stringify(file, null, 2);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown, what: string): string {
+  if (typeof value !== "string") throw new Error(`${what} must be a string.`);
+  return value;
+}
+
+function asStringArray(value: unknown, what: string): string[] {
+  if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) {
+    throw new Error(`${what} must be an array of strings.`);
+  }
+  return value as string[];
+}
+
+function coerceStep(value: unknown, where: string): SequenceStep {
+  if (!isObject(value)) throw new Error(`${where} must be an object.`);
+  return {
+    id: asString(value.id, `${where}.id`),
+    name: asString(value.name, `${where}.name`),
+    host: asString(value.host, `${where}.host`),
+    port: typeof value.port === "number" ? value.port : 443,
+    tls: value.tls !== false,
+    raw: asString(value.raw, `${where}.raw`),
+  };
+}
+
+function coerceRule(value: unknown, where: string): ExtractionRule {
+  if (!isObject(value)) throw new Error(`${where} must be an object.`);
+  const method = value.method;
+  if (method !== "regex" && method !== "json" && method !== "header") {
+    throw new Error(`${where}.method must be regex, json or header.`);
+  }
+  const from = value.from === "headers" ? "headers" : "body";
+  const rule: ExtractionRule = {
+    id: asString(value.id, `${where}.id`),
+    name: asString(value.name, `${where}.name`),
+    method,
+    pattern: asString(value.pattern, `${where}.pattern`),
+    from,
+  };
+  if (typeof value.step === "number") rule.step = value.step;
+  return rule;
+}
+
+function coerceTarget(value: unknown, where: string): ReplaceTarget {
+  if (!isObject(value)) throw new Error(`${where} must be an object.`);
+  const location = value.location;
+  if (
+    location !== "header" &&
+    location !== "body" &&
+    location !== "query" &&
+    location !== "form"
+  ) {
+    throw new Error(`${where}.location must be header, body, query or form.`);
+  }
+  return {
+    location,
+    name: asString(value.name, `${where}.name`),
+    format: asString(value.format, `${where}.format`),
+  };
+}
+
+function coerceProfile(value: unknown, i: number): Profile {
+  const where = `profiles[${i}]`;
+  if (!isObject(value)) throw new Error(`${where} must be an object.`);
+  const refreshRaw = isObject(value.refresh) ? value.refresh : {};
+  const mode = refreshRaw.mode === "interval" ? "interval" : "missing";
+  const refresh: Profile["refresh"] = { mode };
+  if (typeof refreshRaw.minutes === "number")
+    refresh.minutes = refreshRaw.minutes;
+  if (refreshRaw.onUnauthorized === true) refresh.onUnauthorized = true;
+
+  const sequence = Array.isArray(value.sequence) ? value.sequence : [];
+  const rules = Array.isArray(value.rules) ? value.rules : [];
+  const replace = Array.isArray(value.replace) ? value.replace : [];
+
+  return {
+    id: asString(value.id, `${where}.id`),
+    name: asString(value.name, `${where}.name`),
+    hosts: asStringArray(value.hosts, `${where}.hosts`),
+    sequence: sequence.map((s, j) => coerceStep(s, `${where}.sequence[${j}]`)),
+    rules: rules.map((r, j) => coerceRule(r, `${where}.rules[${j}]`)),
+    replace: replace.map((t, j) => coerceTarget(t, `${where}.replace[${j}]`)),
+    refresh,
+  };
+}
+
+/**
+ * Validate an already-parsed value into a `Config`, throwing a helpful error
+ * if it is not a TokenSwap config. Accepts both an export file (`{ profiles }`)
+ * and a bare `{ profiles }` config, so it also coerces stored values.
+ */
+export function coerceConfig(data: unknown): Config {
+  if (!isObject(data)) throw new Error("Not a TokenSwap config.");
+  const profiles = data.profiles;
+  if (!Array.isArray(profiles)) {
+    throw new Error("Expected a `profiles` array.");
+  }
+  const config = emptyConfig();
+  config.profiles = profiles.map((p, i) => coerceProfile(p, i));
+  return config;
+}
+
+/** Parse an export file's text into a `Config`, validating its shape. */
+export function parseConfig(text: string): Config {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("The file is not valid JSON.");
+  }
+  return coerceConfig(data);
+}

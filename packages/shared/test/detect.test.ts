@@ -232,4 +232,75 @@ describe("detectFlows — multi-step & grouped (medium tier)", () => {
       format: "session={{SESSION}}",
     });
   });
+
+  it("detects a token reused in a form-urlencoded body", () => {
+    const flows = detectFlows([
+      ex({
+        request: "POST /oauth/token HTTP/1.1\r\nHost: api.shop.test\r\n\r\ngrant_type=client_credentials",
+        response: json({ access_token: "oauth-at-abc12345" }),
+      }),
+      ex({
+        request:
+          "POST /api/do HTTP/1.1\r\nHost: api.shop.test\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\naction=x&token=oauth-at-abc12345",
+      }),
+    ]);
+
+    const flow = flows[0]!;
+    expect(flow.confidence).toBe("high");
+    expect(flow.profile.replace[0]).toEqual({
+      location: "form",
+      name: "token",
+      format: "{{ACCESS_TOKEN}}",
+    });
+  });
+
+  it("collapses a token echoed in both JSON and Set-Cookie into one capture", () => {
+    const jwt = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJhbGV4In0.FAKEsig";
+    const flows = detectFlows([
+      ex({
+        request: "POST /login HTTP/1.1\r\nHost: api.shop.test\r\n\r\n{}",
+        response: `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: token=${jwt}; Path=/\r\n\r\n${JSON.stringify({ token: jwt })}`,
+      }),
+      ex({
+        request: `GET /api/me HTTP/1.1\r\nHost: api.shop.test\r\nAuthorization: Bearer ${jwt}\r\n\r\n`,
+      }),
+    ]);
+
+    const flow = flows[0]!;
+    expect(flow.confidence).toBe("high");
+    // One capture + one replacement, not a duplicate per source.
+    expect(flow.profile.rules).toHaveLength(1);
+    expect(flow.profile.replace).toHaveLength(1);
+    // The JSON path is preferred over the cookie regex.
+    expect(flow.profile.rules[0]?.method).toBe("json");
+  });
+
+  it("disambiguates two different values that want the same variable name", () => {
+    const jwtA = "eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.sigAAAAAAAA";
+    const jwtB = "eyJhbGciOiJIUzI1NiJ9.eyJiIjoyfQ.sigBBBBBBBB";
+    const flows = detectFlows([
+      ex({
+        request: "POST /login HTTP/1.1\r\nHost: api.shop.test\r\n\r\n{}",
+        response: `HTTP/1.1 200 OK\r\nX-A: ${jwtA}\r\nX-B: ${jwtB}\r\n\r\n`,
+      }),
+      ex({
+        request: `GET /one HTTP/1.1\r\nHost: api.shop.test\r\nAuthorization: Bearer ${jwtA}\r\n\r\n`,
+      }),
+      ex({
+        request: `GET /two HTTP/1.1\r\nHost: api.shop.test\r\nX-Thing: ${jwtB}\r\n\r\n`,
+      }),
+    ]);
+
+    const flow = flows[0]!;
+    const names = flow.profile.rules.map((r) => r.name);
+    expect(new Set(names).size).toBe(names.length); // all unique
+    expect(names).toContain("TOKEN");
+    expect(names.some((n) => /^TOKEN_\d+$/.test(n))).toBe(true);
+    // Every replacement references a declared variable.
+    const declared = new Set(names.map((n) => `{{${n}}}`));
+    for (const t of flow.profile.replace) {
+      const used = t.format.match(/\{\{[A-Z0-9_]+\}\}/)?.[0];
+      expect(declared.has(used!)).toBe(true);
+    }
+  });
 });

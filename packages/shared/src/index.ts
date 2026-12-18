@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./config";
 export * from "./http";
 export * from "./jsonpath";
 export * from "./extract";

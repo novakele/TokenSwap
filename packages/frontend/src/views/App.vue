@@ -1,51 +1,32 @@
 <script setup lang="ts">
 import Button from "primevue/button";
-import type {
-  ExtractionRule,
-  Profile,
-  ReplaceTarget,
-  SequenceStep,
-  TestRunResult,
+import {
+  coerceConfig,
+  type Config,
+  type DetectedFlow,
+  type ExtractionRule,
+  parseConfig,
+  type Profile,
+  type ReplaceTarget,
+  type SequenceStep,
+  serializeConfig,
+  type TestRunResult,
 } from "shared";
 import { computed, onMounted, ref } from "vue";
 
 import Switch from "@/components/Switch.vue";
 import { useSDK } from "@/plugins/sdk";
 
-/**
- * v0 config page: one profile with one login step, one extraction rule and one
- * replacement. The data model already allows several of each; richer editing
- * (the "Edit request" and "Add rule" sub-screens from the mockup) comes next.
- */
 const sdk = useSDK();
 
-const profileId = ref("default");
-const hostsText = ref("api.shop.test");
-const step = ref<SequenceStep>({
-  id: "s1",
-  name: "Log in",
-  host: "api.shop.test",
-  port: 443,
-  tls: true,
-  raw: 'POST /auth/login HTTP/1.1\r\nHost: api.shop.test\r\nContent-Type: application/json\r\n\r\n{"email":"alex.martin@shop.test","password":"demo-pass"}',
-});
-const rule = ref<ExtractionRule>({
-  id: "r1",
-  name: "ACCESS_TOKEN",
-  method: "json",
-  pattern: "$.data.accessToken",
-  from: "body",
-});
-const target = ref<ReplaceTarget>({
-  location: "header",
-  name: "Authorization",
-  format: "Bearer {{ACCESS_TOKEN}}",
-});
-
+const store = ref<Profile[]>([]);
+const activeId = ref<string>("");
+const candidates = ref<DetectedFlow[]>([]);
 const reveal = ref(false);
 const busy = ref(false);
 const detecting = ref(false);
 const result = ref<TestRunResult | undefined>(undefined);
+const fileInput = ref<HTMLInputElement | undefined>(undefined);
 
 const methodOptions = [
   { id: "regex", label: "Regex" },
@@ -54,54 +35,162 @@ const methodOptions = [
 ] as const;
 const locationOptions = [
   { id: "header", label: "Header" },
-  { id: "body", label: "Body" },
+  { id: "body", label: "Body (JSON)" },
+  { id: "form", label: "Form" },
   { id: "query", label: "Query" },
+] as const;
+const refreshOptions = [
+  { id: "missing", label: "When missing" },
+  { id: "interval", label: "On interval" },
+] as const;
+const onOffOptions = [
+  { id: false, label: "Off" },
+  { id: true, label: "On" },
 ] as const;
 const revealOptions = [
   { id: false, label: "Hidden" },
   { id: true, label: "Shown" },
 ] as const;
 
-const hosts = computed(() =>
-  hostsText.value
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s !== ""),
-);
+const uid = (): string =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `id-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-function current(): Profile {
-  return {
-    id: profileId.value,
-    name: "Default",
-    hosts: hosts.value,
-    sequence: [step.value],
-    rules: [rule.value],
-    replace: [target.value],
-    refresh: { mode: "missing" },
-  };
+const blankStep = (): SequenceStep => ({
+  id: uid(),
+  name: "Log in",
+  host: "api.shop.test",
+  port: 443,
+  tls: true,
+  raw: 'POST /auth/login HTTP/1.1\r\nHost: api.shop.test\r\nContent-Type: application/json\r\n\r\n{"email":"alex.martin@shop.test","password":"demo-pass"}',
+});
+const blankRule = (): ExtractionRule => ({
+  id: uid(),
+  name: "ACCESS_TOKEN",
+  method: "json",
+  pattern: "$.data.accessToken",
+  from: "body",
+});
+const blankTarget = (): ReplaceTarget => ({
+  location: "header",
+  name: "Authorization",
+  format: "Bearer {{ACCESS_TOKEN}}",
+});
+const blankProfile = (): Profile => ({
+  id: uid(),
+  name: "New profile",
+  hosts: ["api.shop.test"],
+  sequence: [blankStep()],
+  rules: [blankRule()],
+  replace: [blankTarget()],
+  refresh: { mode: "missing", onUnauthorized: false },
+});
+
+/** Make a profile safe to edit: at least one of each, refresh fields present. */
+function normalize(p: Profile): Profile {
+  if (p.sequence.length === 0) p.sequence = [blankStep()];
+  if (p.rules.length === 0) p.rules = [blankRule()];
+  if (p.replace.length === 0) p.replace = [blankTarget()];
+  if (typeof p.refresh.onUnauthorized !== "boolean") {
+    p.refresh.onUnauthorized = false;
+  }
+  return p;
+}
+
+const active = computed(() => store.value.find((p) => p.id === activeId.value));
+
+const hostsText = computed<string>({
+  get: () => active.value?.hosts.join(", ") ?? "",
+  set: (text) => {
+    if (active.value) {
+      active.value.hosts = text
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
+    }
+  },
+});
+
+const onUnauthorized = computed<boolean>({
+  get: () => active.value?.refresh.onUnauthorized ?? false,
+  set: (v) => {
+    if (active.value) active.value.refresh.onUnauthorized = v;
+  },
+});
+
+function plainConfig(): Config {
+  return JSON.parse(JSON.stringify({ profiles: store.value })) as Config;
+}
+
+async function persist(): Promise<void> {
+  const config = plainConfig();
+  await sdk.storage.set(config);
+  await sdk.backend.saveConfig(config);
 }
 
 onMounted(async () => {
-  const config = await sdk.backend.getConfig();
-  const p = config.profiles[0];
-  if (!p) return;
-  profileId.value = p.id;
-  hostsText.value = p.hosts.join(", ");
-  if (p.sequence[0]) step.value = p.sequence[0];
-  if (p.rules[0]) rule.value = p.rules[0];
-  if (p.replace[0]) target.value = p.replace[0];
+  let loaded: Config | undefined;
+  try {
+    loaded = coerceConfig(sdk.storage.get());
+  } catch {
+    loaded = undefined;
+  }
+  if (!loaded || loaded.profiles.length === 0) {
+    // Fall back to whatever the backend holds, else a starter profile.
+    const backend = await sdk.backend.getConfig();
+    loaded =
+      backend.profiles.length > 0 ? backend : { profiles: [blankProfile()] };
+  } else {
+    // Storage is the source of truth: push it to the backend.
+    await sdk.backend.saveConfig(loaded);
+  }
+  store.value = loaded.profiles.map(normalize);
+  activeId.value = store.value[0]?.id ?? "";
 });
 
-async function save() {
-  await sdk.backend.saveConfig({ profiles: [current()] });
+async function save(): Promise<void> {
+  await persist();
   sdk.window.showToast("Saved", { variant: "success" });
 }
 
-async function runTest() {
+function addProfile(): void {
+  const p = blankProfile();
+  store.value.push(p);
+  activeId.value = p.id;
+}
+
+function deleteProfile(): void {
+  store.value = store.value.filter((p) => p.id !== activeId.value);
+  if (store.value.length === 0) store.value = [blankProfile()];
+  activeId.value = store.value[0]?.id ?? "";
+}
+
+function addStep(): void {
+  active.value?.sequence.push(blankStep());
+}
+function removeStep(i: number): void {
+  active.value?.sequence.splice(i, 1);
+}
+function addRule(): void {
+  active.value?.rules.push(blankRule());
+}
+function removeRule(i: number): void {
+  active.value?.rules.splice(i, 1);
+}
+function addTarget(): void {
+  active.value?.replace.push(blankTarget());
+}
+function removeTarget(i: number): void {
+  active.value?.replace.splice(i, 1);
+}
+
+async function runTest(): Promise<void> {
+  if (!active.value) return;
   busy.value = true;
   try {
-    await sdk.backend.saveConfig({ profiles: [current()] });
-    result.value = await sdk.backend.testRun(profileId.value, reveal.value);
+    await persist();
+    result.value = await sdk.backend.testRun(active.value.id, reveal.value);
   } catch (err) {
     sdk.window.showToast(`Test run failed: ${String(err)}`, {
       variant: "error",
@@ -111,34 +200,69 @@ async function runTest() {
   }
 }
 
-async function detect() {
+async function detect(): Promise<void> {
+  if (!active.value) return;
   detecting.value = true;
+  candidates.value = [];
   try {
-    const flows = await sdk.backend.scanHistory(hosts.value);
-    const best = flows[0];
-    if (!best) {
+    const flows = await sdk.backend.scanHistory(active.value.hosts);
+    if (flows.length === 0) {
       sdk.window.showToast("No auth flow found in the scope's history.", {
         variant: "warning",
       });
       return;
     }
-    const p = best.profile;
-    profileId.value = p.id;
-    hostsText.value = p.hosts.join(", ");
-    if (p.sequence[0]) step.value = p.sequence[0];
-    if (p.rules[0]) rule.value = p.rules[0];
-    if (p.replace[0]) target.value = p.replace[0];
-    const more =
-      flows.length > 1
-        ? ` (+${flows.length - 1} more candidate${flows.length > 2 ? "s" : ""})`
-        : "";
-    sdk.window.showToast(`${best.reason}${more} — review and Save.`, {
-      variant: "success",
-    });
+    candidates.value = flows;
   } catch (err) {
     sdk.window.showToast(`Detect failed: ${String(err)}`, { variant: "error" });
   } finally {
     detecting.value = false;
+  }
+}
+
+function applyCandidate(flow: DetectedFlow): void {
+  const profile = normalize(
+    JSON.parse(JSON.stringify(flow.profile)) as Profile,
+  );
+  profile.id = uid(); // never collide with an existing profile
+  store.value.push(profile);
+  activeId.value = profile.id;
+  candidates.value = [];
+  sdk.window.showToast("Applied — review the fields, then Save.", {
+    variant: "success",
+  });
+}
+
+function exportProfiles(): void {
+  const text = serializeConfig(plainConfig());
+  // A data: link, not URL.createObjectURL — the compat lint rejects URL.
+  const a = document.createElement("a");
+  a.href = `data:application/json;charset=utf-8,${encodeURIComponent(text)}`;
+  a.download = "tokenswap-profiles.json";
+  a.click();
+}
+
+function triggerImport(): void {
+  fileInput.value?.click();
+}
+
+async function onImportFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = ""; // allow re-importing the same file
+  if (!file) return;
+  try {
+    const config = parseConfig(await file.text());
+    if (config.profiles.length === 0) throw new Error("No profiles in file.");
+    store.value = config.profiles.map(normalize);
+    activeId.value = store.value[0]?.id ?? "";
+    await persist();
+    sdk.window.showToast(
+      `Imported ${config.profiles.length} profile${config.profiles.length === 1 ? "" : "s"}.`,
+      { variant: "success" },
+    );
+  } catch (err) {
+    sdk.window.showToast(`Import failed: ${String(err)}`, { variant: "error" });
   }
 }
 </script>
@@ -155,13 +279,74 @@ async function detect() {
           >Obtain &amp; replace authentication tokens</span
         >
       </div>
+      <div class="flex-1"></div>
+      <select
+        v-model="activeId"
+        aria-label="Profile"
+        class="rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+      >
+        <option v-for="p in store" :key="p.id" :value="p.id">
+          {{ p.name }}
+        </option>
+      </select>
+      <Button
+        label="New"
+        icon="fas fa-plus"
+        size="small"
+        outlined
+        @click="addProfile"
+      />
+      <Button
+        label="Delete"
+        icon="fas fa-trash"
+        size="small"
+        outlined
+        severity="secondary"
+        @click="deleteProfile"
+      />
+      <Button
+        label="Import"
+        icon="fas fa-upload"
+        size="small"
+        outlined
+        @click="triggerImport"
+      />
+      <Button
+        label="Export"
+        icon="fas fa-download"
+        size="small"
+        outlined
+        @click="exportProfiles"
+      />
+      <input
+        ref="fileInput"
+        type="file"
+        accept="application/json"
+        class="hidden"
+        @change="onImportFile"
+      />
     </header>
 
-    <div class="flex min-h-0 flex-1">
+    <div v-if="active" class="flex min-h-0 flex-1">
       <!-- Settings panel -->
       <aside
-        class="w-80 shrink-0 overflow-auto border-r border-line-subtle p-4"
+        class="w-96 shrink-0 overflow-auto border-r border-line-subtle p-4"
       >
+        <section class="mb-6">
+          <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
+            Profile
+          </h2>
+          <label for="ts-name" class="mb-1 block text-caption text-fg-muted"
+            >Name</label
+          >
+          <input
+            id="ts-name"
+            v-model="active.name"
+            type="text"
+            class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1"
+          />
+        </section>
+
         <section class="mb-6">
           <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
             Scope
@@ -185,8 +370,7 @@ async function detect() {
             @click="detect"
           />
           <p class="mt-1 text-caption text-fg-muted">
-            Scans the scope's history and fills the rules below for you to
-            review.
+            Scans the scope's history and proposes profiles for you to review.
           </p>
           <p
             class="mt-2 rounded border border-line-subtle bg-surface-subtle p-2 text-caption text-fg-muted"
@@ -197,20 +381,47 @@ async function detect() {
         </section>
 
         <section class="mb-6">
-          <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
-            Login sequence
-          </h2>
-          <label for="ts-raw" class="mb-1 block text-caption text-fg-muted"
-            >Request (raw — use <span v-pre>{{ VAR }}</span> for captured
-            values)</label
+          <div class="mb-2 flex items-center justify-between">
+            <h2 class="text-caption font-bold uppercase text-fg-muted">
+              Login sequence
+            </h2>
+            <button class="text-caption text-fg-secondary" @click="addStep">
+              + Add step
+            </button>
+          </div>
+          <div
+            v-for="(s, i) in active.sequence"
+            :key="s.id"
+            class="mb-3 rounded border border-line-subtle p-2"
           >
-          <textarea
-            id="ts-raw"
-            v-model="step.raw"
-            spellcheck="false"
-            rows="7"
-            class="w-full rounded border border-line-subtle bg-surface-subtle p-2 font-mono text-caption"
-          ></textarea>
+            <div class="mb-1 flex items-center gap-2">
+              <input
+                v-model="s.name"
+                aria-label="Step name"
+                type="text"
+                class="flex-1 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+              />
+              <span class="text-caption text-fg-muted">#{{ i }}</span>
+              <button
+                v-if="active.sequence.length > 1"
+                class="text-caption text-fg-muted"
+                :aria-label="`Remove step ${i}`"
+                @click="removeStep(i)"
+              >
+                ✕
+              </button>
+            </div>
+            <label class="mb-1 block text-caption text-fg-muted"
+              >Request (raw — use <span v-pre>{{ VAR }}</span> for captured
+              values)</label
+            >
+            <textarea
+              v-model="s.raw"
+              spellcheck="false"
+              rows="6"
+              class="w-full rounded border border-line-subtle bg-surface-subtle p-2 font-mono text-caption"
+            ></textarea>
+          </div>
         </section>
 
         <section class="mb-6">
@@ -218,61 +429,148 @@ async function detect() {
             <h2 class="text-caption font-bold uppercase text-fg-muted">
               Extract
             </h2>
-            <Switch
-              v-model="rule.method"
-              label="Extraction method"
-              :options="methodOptions"
-            />
+            <button class="text-caption text-fg-secondary" @click="addRule">
+              + Add rule
+            </button>
           </div>
-          <label for="ts-pattern" class="mb-1 block text-caption text-fg-muted"
-            >Pattern</label
+          <div
+            v-for="(r, i) in active.rules"
+            :key="r.id"
+            class="mb-3 rounded border border-line-subtle p-2"
           >
-          <input
-            id="ts-pattern"
-            v-model="rule.pattern"
-            type="text"
-            class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
-          />
-          <label for="ts-var" class="mb-1 block text-caption text-fg-muted"
-            >Save as variable</label
-          >
-          <input
-            id="ts-var"
-            v-model="rule.name"
-            type="text"
-            class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
-          />
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <Switch
+                v-model="r.method"
+                label="Extraction method"
+                :options="methodOptions"
+              />
+              <button
+                v-if="active.rules.length > 1"
+                class="text-caption text-fg-muted"
+                :aria-label="`Remove rule ${i}`"
+                @click="removeRule(i)"
+              >
+                ✕
+              </button>
+            </div>
+            <input
+              v-model="r.pattern"
+              aria-label="Pattern"
+              placeholder="Pattern"
+              type="text"
+              class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+            />
+            <div class="flex items-center gap-2">
+              <input
+                v-model="r.name"
+                aria-label="Save as variable"
+                placeholder="VARIABLE"
+                type="text"
+                class="flex-1 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+              <label
+                v-if="active.sequence.length > 1"
+                class="flex items-center gap-1 text-caption text-fg-muted"
+              >
+                from step
+                <input
+                  v-model.number="r.step"
+                  type="number"
+                  min="0"
+                  :max="active.sequence.length - 1"
+                  class="w-14 rounded border border-line-subtle bg-surface-subtle px-1 py-1 text-caption"
+                />
+              </label>
+            </div>
+          </div>
         </section>
 
-        <section class="mb-2">
+        <section class="mb-6">
           <div class="mb-2 flex items-center justify-between">
             <h2 class="text-caption font-bold uppercase text-fg-muted">
               Replace
             </h2>
+            <button class="text-caption text-fg-secondary" @click="addTarget">
+              + Add
+            </button>
+          </div>
+          <div
+            v-for="(t, i) in active.replace"
+            :key="i"
+            class="mb-3 rounded border border-line-subtle p-2"
+          >
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <Switch
+                v-model="t.location"
+                label="Replacement target"
+                :options="locationOptions"
+              />
+              <button
+                v-if="active.replace.length > 1"
+                class="text-caption text-fg-muted"
+                :aria-label="`Remove replacement ${i}`"
+                @click="removeTarget(i)"
+              >
+                ✕
+              </button>
+            </div>
+            <div class="flex gap-2">
+              <input
+                v-model="t.name"
+                aria-label="Header, key or field name"
+                placeholder="Name"
+                type="text"
+                class="w-2/5 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+              <input
+                v-model="t.format"
+                aria-label="Value format"
+                placeholder="Bearer {{VAR}}"
+                type="text"
+                class="w-3/5 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section class="mb-2">
+          <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
+            Refresh
+          </h2>
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-caption text-fg-muted">Obtain a token</span>
             <Switch
-              v-model="target.location"
-              label="Replacement target"
-              :options="locationOptions"
+              v-model="active.refresh.mode"
+              label="Refresh policy"
+              :options="refreshOptions"
             />
           </div>
-          <div class="flex gap-2">
+          <div
+            v-if="active.refresh.mode === 'interval'"
+            class="mb-2 flex items-center gap-2 text-caption text-fg-muted"
+          >
+            Re-obtain after
             <input
-              v-model="target.name"
-              aria-label="Header or key name"
-              type="text"
-              class="w-2/5 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              v-model.number="active.refresh.minutes"
+              type="number"
+              min="1"
+              placeholder="50"
+              class="w-16 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
             />
-            <input
-              v-model="target.format"
-              aria-label="Value format"
-              type="text"
-              class="w-3/5 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+            minutes
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-caption text-fg-muted">Re-obtain on 401/403</span>
+            <Switch
+              v-model="onUnauthorized"
+              label="Re-obtain on unauthorized"
+              :options="onOffOptions"
             />
           </div>
         </section>
       </aside>
 
-      <!-- Test run -->
+      <!-- Main -->
       <section class="flex min-w-0 flex-1 flex-col">
         <div
           class="flex items-center gap-3 border-b border-line-subtle px-5 py-3"
@@ -289,11 +587,58 @@ async function detect() {
         </div>
 
         <div class="min-h-0 flex-1 overflow-auto p-5">
-          <p v-if="!result" class="text-caption text-fg-muted">
+          <!-- Detected candidates -->
+          <div
+            v-if="candidates.length > 0"
+            class="mb-5 rounded border border-line-subtle"
+          >
+            <div
+              class="flex items-center gap-2 border-b border-line-subtle px-3 py-2 text-caption font-bold"
+            >
+              Detected auth flows
+              <span class="text-fg-muted">— pick one to load</span>
+              <div class="flex-1"></div>
+              <button
+                class="text-caption text-fg-muted"
+                @click="candidates = []"
+              >
+                dismiss
+              </button>
+            </div>
+            <ul class="divide-y divide-line-subtle">
+              <li
+                v-for="(flow, i) in candidates"
+                :key="i"
+                class="flex items-center gap-3 px-3 py-2"
+              >
+                <span
+                  class="rounded px-2 py-0.5 text-caption"
+                  :class="
+                    flow.confidence === 'high'
+                      ? 'bg-surface-selected text-fg-secondary'
+                      : 'bg-surface-subtle text-fg-muted'
+                  "
+                  >{{ flow.confidence }}</span
+                >
+                <span class="flex-1 text-caption">{{ flow.reason }}</span>
+                <Button
+                  label="Apply"
+                  size="small"
+                  outlined
+                  @click="applyCandidate(flow)"
+                />
+              </li>
+            </ul>
+          </div>
+
+          <p
+            v-if="!result && candidates.length === 0"
+            class="text-caption text-fg-muted"
+          >
             Run the sequence to see which value is captured and where it is
             injected.
           </p>
-          <template v-else>
+          <template v-if="result">
             <p
               class="mb-4 inline-block rounded px-3 py-1 text-caption"
               :class="

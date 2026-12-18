@@ -228,9 +228,11 @@ function findUsage(
     }
   }
 
+  let bodyIsJson = false;
   try {
     const obj: unknown = JSON.parse(m.body);
     if (obj !== null && typeof obj === "object") {
+      bodyIsJson = true;
       for (const leaf of walkJson(obj, "")) {
         if (leaf.key !== "" && leaf.value.includes(value)) {
           return {
@@ -242,7 +244,31 @@ function findUsage(
       }
     }
   } catch {
-    // body is not JSON; ignore
+    // body is not JSON; try form encoding below
+  }
+
+  // application/x-www-form-urlencoded body
+  if (!bodyIsJson && m.body.includes("=")) {
+    for (const pair of m.body.split("&")) {
+      const eq = pair.indexOf("=");
+      if (eq === -1) continue;
+      const rawVal = pair.slice(eq + 1);
+      const decoded = safeDecode(rawVal);
+      if (rawVal.includes(value)) {
+        return {
+          location: "form",
+          name: safeDecode(pair.slice(0, eq)),
+          format: rawVal.split(value).join(hole),
+        };
+      }
+      if (decoded.includes(value)) {
+        return {
+          location: "form",
+          name: safeDecode(pair.slice(0, eq)),
+          format: decoded.split(value).join(hole),
+        };
+      }
+    }
   }
 
   return undefined;
@@ -364,6 +390,27 @@ export function detectFlows(
       correlated = false;
     }
 
+    // Collapse candidates that resolve to the same injection point with the
+    // same value (e.g. a token echoed in both the JSON body and a Set-Cookie):
+    // keep the one with the most robust extraction (json > header > regex).
+    const methodRank = (mth: ExtractMethod): number =>
+      mth === "json" ? 0 : mth === "header" ? 1 : 2;
+    const byTarget = new Map<
+      string,
+      { cand: Candidate; target: ReplaceTarget }
+    >();
+    for (const g of group) {
+      const sig = `${g.target.location}|${g.target.name}|${g.target.format}`;
+      const cur = byTarget.get(sig);
+      if (
+        cur === undefined ||
+        methodRank(g.cand.method) < methodRank(cur.cand.method)
+      ) {
+        byTarget.set(sig, g);
+      }
+    }
+    group = [...byTarget.values()];
+
     // Back-chain the sequence: dependencies first, the terminal step last.
     const order: number[] = [];
     const visiting = new Set<number>();
@@ -379,10 +426,32 @@ export function detectFlows(
     const stepIndex = new Map<number, number>();
     order.forEach((exId, i) => stepIndex.set(exId, i));
 
+    // Give every distinct captured value a unique variable name, so two
+    // different values never collide on one name.
+    const nameByKey = new Map<string, string>();
+    const usedNames = new Set<string>();
+    const allocName = (key: string, base: string): string => {
+      const existing = nameByKey.get(key);
+      if (existing !== undefined) return existing;
+      let name = base;
+      let i = 2;
+      while (usedNames.has(name)) name = `${base}_${i++}`;
+      usedNames.add(name);
+      nameByKey.set(key, name);
+      return name;
+    };
+    for (const exId of order)
+      for (const dep of depsOf(exId)) allocName(prodKey(dep), dep.cand.varName);
+    for (const g of group)
+      allocName(prodKey({ exId: t, cand: g.cand }), g.cand.varName);
+    const nameOf = (key: string, fallback: string): string =>
+      nameByKey.get(key) ?? fallback;
+
     const steps: SequenceStep[] = order.map((exId) => {
       let raw = reqRaw[exId] ?? "";
       for (const dep of depsOf(exId)) {
-        raw = raw.split(dep.cand.value).join(`{{${dep.cand.varName}}}`);
+        const name = nameOf(prodKey(dep), dep.cand.varName);
+        raw = raw.split(dep.cand.value).join(`{{${name}}}`);
       }
       const line = parseMessage(reqRaw[exId] ?? "").startLine;
       return {
@@ -397,13 +466,13 @@ export function detectFlows(
 
     const rules: ExtractionRule[] = [];
     const ruleSeen = new Set<string>();
-    const addRule = (exId: number, cand: Candidate): void => {
-      const key = `${exId}:${cand.pattern}:${cand.varName}`;
+    const addRule = (exId: number, cand: Candidate, varName: string): void => {
+      const key = `${exId}:${cand.pattern}:${varName}`;
       if (ruleSeen.has(key)) return;
       ruleSeen.add(key);
       rules.push({
-        id: `rule-${cand.varName}`,
-        name: cand.varName,
+        id: `rule-${varName}`,
+        name: varName,
         method: cand.method,
         pattern: cand.pattern,
         from: cand.from,
@@ -411,11 +480,30 @@ export function detectFlows(
       });
     };
     for (const exId of order)
-      for (const dep of depsOf(exId)) addRule(dep.exId, dep.cand);
-    for (const g of group) addRule(t, g.cand);
+      for (const dep of depsOf(exId))
+        addRule(dep.exId, dep.cand, nameOf(prodKey(dep), dep.cand.varName));
+    for (const g of group)
+      addRule(
+        t,
+        g.cand,
+        nameOf(prodKey({ exId: t, cand: g.cand }), g.cand.varName),
+      );
 
-    const replace = group.map((g) => g.target);
-    const varNames = group.map((g) => g.cand.varName);
+    // Rewrite each replacement's placeholder to the allocated name.
+    const replace = group.map((g) => {
+      const name = nameOf(prodKey({ exId: t, cand: g.cand }), g.cand.varName);
+      return name === g.cand.varName
+        ? g.target
+        : {
+            ...g.target,
+            format: g.target.format
+              .split(`{{${g.cand.varName}}}`)
+              .join(`{{${name}}}`),
+          };
+    });
+    const varNames = group.map((g) =>
+      nameOf(prodKey({ exId: t, cand: g.cand }), g.cand.varName),
+    );
     const host = hostOf[t] ?? "";
     const profile: Profile = {
       id: `profile-${slug(host)}-${slug(varNames.join("+"))}`,
