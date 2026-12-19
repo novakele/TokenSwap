@@ -15,3 +15,6 @@ export * from "./regex";
 export * from "./scope";
 export * from "./detect";
 export * from "./discovery";
+export * from "./health";
+export * from "./authztest";
+export * from "./decode";
