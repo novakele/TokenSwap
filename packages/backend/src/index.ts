@@ -373,6 +373,7 @@ function saveConfig(_sdk: SDK, next: Config): void {
     ...runtime.keys(),
     ...obtainTimes.keys(),
     ...inflight.keys(),
+    ...stormStopped,
   ])) {
     if (!nextIds.has(id)) resetProfileState(id);
   }
