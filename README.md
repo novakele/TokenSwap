@@ -110,7 +110,8 @@ Make the body regex specific: match the error envelope (e.g. `"code":\s*"UNAUTHE
 ## Under load, and when a login fails
 
 - **One login at a time.** When many requests arrive at once with no cached token (a scan, a page's parallel calls), they share a single login instead of each starting their own.
-- **Backs off on failure.** If a login fails or captures nothing, TokenSwap waits a few seconds before trying again, and in the meantime passes requests through untouched rather than injecting an empty token or hammering the auth server.
+- **Backs off on failure.** If a login fails, captures nothing, or hangs (a slow login request is given up on after 30 seconds), TokenSwap waits a few seconds before trying again, and in the meantime passes requests through untouched rather than injecting an empty token or hammering the auth server.
+- **Won't chase a token that never sticks.** If a fresh token is rejected again and again the moment it is obtained — wrong credentials, or an over-broad invalidWhen regex that matches healthy responses — TokenSwap stops re-logging in after a few tries and backs off, instead of running one login per request. (A token that worked for a while and only now expired re-obtains normally.)
 - **Status.** The Test run panel shows a **Live injection** line — when a token was last obtained, or the last error — so you can tell at a glance whether injection is working.
 - The first request after a cold start waits for the login to finish before it is sent; later requests reuse the cached token.
 

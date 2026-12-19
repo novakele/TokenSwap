@@ -42,12 +42,17 @@ const cache = new Map<string, Cached>();
 /** In-flight logins, so concurrent requests share one token obtain. */
 const inflight = new Map<string, Promise<Record<string, string>>>();
 
-/** Live-injection state per profile, surfaced to the UI (never a secret). */
-const runtime = new Map<string, ProfileRuntime>();
-function stateOf(id: string): ProfileRuntime {
+/** Live-injection state per profile. The UI-visible part is `ProfileRuntime`;
+ * `rejects` is backend-only and not surfaced. Never holds a secret. */
+interface RuntimeState extends ProfileRuntime {
+  /** Consecutive invalidations of a token that was obtained moments ago. */
+  rejects: number;
+}
+const runtime = new Map<string, RuntimeState>();
+function stateOf(id: string): RuntimeState {
   let r = runtime.get(id);
   if (!r) {
-    r = { count: 0 };
+    r = { count: 0, rejects: 0 };
     runtime.set(id, r);
   }
   return r;
@@ -56,6 +61,47 @@ function stateOf(id: string): ProfileRuntime {
 /** After a failed obtain, wait this long before trying again, to avoid a storm
  * when the credentials are wrong or the auth server is down. */
 const FAIL_COOLDOWN_MS = 10_000;
+
+/** A token invalidated within this long of being obtained never really worked,
+ * so a run of invalidations this fast means the token is bad, not expired. */
+const REOBTAIN_WINDOW_MS = 5_000;
+
+/** After this many back-to-back fast invalidations, stop re-obtaining and back
+ * off, so a persistently-rejected token (bad credentials, or an over-broad
+ * invalidWhen regex that matches healthy responses) can't drive a login per
+ * request. */
+const MAX_IMMEDIATE_REJECTS = 3;
+
+/** A login step that takes longer than this is treated as a failure, so a hung
+ * auth server falls into the backoff instead of wedging every request for the
+ * profile on a promise that never settles. */
+const LOGIN_TIMEOUT_MS = 30_000;
+
+/** Reject `p` if it has not settled within `ms`. */
+function withTimeout<T>(
+  p: Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  // Backend runs in Caido's server runtime, not a browser, so the Promise
+  // constructor here is safe (compat targets the frontend bundle).
+  // eslint-disable-next-line compat/compat
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(message));
+    }, ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
 
 /** How much of a response body the invalidWhen regex scans. */
 const BODY_SCAN_LIMIT = 64 * 1024;
@@ -104,7 +150,11 @@ function makeSend(sdk: SDK): Send {
     spec.setHost(host);
     spec.setPort(port);
     spec.setTls(tls);
-    const sent = await sdk.requests.send(spec, { plugins: false, save: false });
+    const sent = await withTimeout(
+      sdk.requests.send(spec, { plugins: false, save: false }),
+      LOGIN_TIMEOUT_MS,
+      "the login request timed out",
+    );
     return parseResponse(sent.response.getRaw().toText());
   };
 }
@@ -134,6 +184,7 @@ async function obtain(
     s.count += 1;
     s.failedAt = undefined;
     s.lastError = undefined;
+    s.rejects = 0;
     return vars;
   } catch (err) {
     const s = stateOf(profile.id);
@@ -155,7 +206,13 @@ async function resolveVars(
   const hit = cache.get(profile.id);
   if (hit) {
     if (profile.refresh.mode === "missing") return hit.vars;
-    const ms = (profile.refresh.minutes ?? 50) * 60_000;
+    // Guard against a 0, negative, or NaN interval (a cleared field), which
+    // would make the cache never look fresh and re-obtain on every request.
+    const mins = profile.refresh.minutes;
+    const ms =
+      (typeof mins === "number" && Number.isFinite(mins) && mins >= 1
+        ? mins
+        : 50) * 60_000;
     if (Date.now() - hit.at < ms) return hit.vars;
   }
   const s = runtime.get(profile.id);
@@ -374,8 +431,31 @@ export function init(sdk: SDK<API>) {
       hasBodyRule && likelyText(response)
         ? (response.getBody()?.toText() ?? "").slice(0, BODY_SCAN_LIMIT)
         : "";
-    if (shouldInvalidate(refresh, { code: response.getCode(), body })) {
-      cache.delete(profile.id);
+    const s = stateOf(profile.id);
+    if (!shouldInvalidate(refresh, { code: response.getCode(), body })) {
+      // The token is working; forget any recent run of rejections.
+      s.rejects = 0;
+      return;
+    }
+    cache.delete(profile.id);
+    // A token invalidated moments after it was obtained never really worked.
+    // Count those back-to-back; after a few, back off (set failedAt so
+    // resolveVars cools down and passes requests through un-injected) instead
+    // of re-logging in on every request. A token that worked for a while and
+    // only now expired has an old obtainedAt, so it re-obtains normally.
+    const young =
+      s.obtainedAt !== undefined &&
+      Date.now() - s.obtainedAt < REOBTAIN_WINDOW_MS;
+    if (!young) {
+      s.rejects = 0;
+      return;
+    }
+    s.rejects += 1;
+    if (s.rejects >= MAX_IMMEDIATE_REJECTS) {
+      s.failedAt = Date.now();
+      s.lastError =
+        "the token was rejected right after it was obtained, repeatedly; check the login and the invalidWhen rule";
+      s.rejects = 0;
     }
   });
 }

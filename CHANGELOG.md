@@ -20,4 +20,6 @@ First version.
 - **Wildcard scope**: a `*.example.com` entry in a profile's hosts matches every subdomain.
 - **Test run warns** when a replacement's value came back empty, so a mis-wired rule is not silently injecting nothing.
 - The body-match re-obtain only scans text responses and the first 64 KB, and the docs note how to keep the regex specific (GraphQL partial-success caveat).
+- **No re-login storm**: a token that is rejected again and again the instant it is obtained (wrong credentials, or an over-broad invalidWhen regex) backs off after a few tries instead of driving one login per request; a normal expiry of a token that worked for a while still re-obtains at once. A login request that hangs is given up on after 30 seconds and falls into the same backoff.
+- A `0`, negative, or cleared (NaN) refresh interval is clamped to at least a minute, so an interval profile cannot re-obtain a token on every request.
 - Runs on Caido's `onUpstream` hook; obtains tokens with `sdk.requests.send({ plugins: false })` so it never re-triggers itself.

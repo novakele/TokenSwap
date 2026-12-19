@@ -98,8 +98,13 @@ function coerceProfile(value: unknown, i: number): Profile {
   const refreshRaw = isObject(value.refresh) ? value.refresh : {};
   const mode = refreshRaw.mode === "interval" ? "interval" : "missing";
   const refresh: Profile["refresh"] = { mode };
-  if (typeof refreshRaw.minutes === "number")
-    refresh.minutes = refreshRaw.minutes;
+  // Clamp to at least a minute: a 0, negative, or NaN interval would make the
+  // cache never look fresh and re-obtain a token on every request.
+  if (
+    typeof refreshRaw.minutes === "number" &&
+    Number.isFinite(refreshRaw.minutes)
+  )
+    refresh.minutes = Math.max(1, refreshRaw.minutes);
   if (refreshRaw.onUnauthorized === true) refresh.onUnauthorized = true;
   if (
     typeof refreshRaw.invalidWhen === "string" &&

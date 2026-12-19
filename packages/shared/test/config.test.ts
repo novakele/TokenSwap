@@ -66,6 +66,27 @@ describe("config import/export", () => {
     expect(() => coerceConfig({ foo: 1 })).toThrow(/profiles/);
   });
 
+  it("clamps a zero, negative, or NaN refresh interval", () => {
+    const make = (minutes: number) => ({
+      profiles: [
+        {
+          id: "x",
+          name: "x",
+          hosts: ["h"],
+          sequence: [],
+          rules: [],
+          replace: [],
+          refresh: { mode: "interval", minutes },
+        },
+      ],
+    });
+    expect(coerceConfig(make(0)).profiles[0]?.refresh.minutes).toBe(1);
+    expect(coerceConfig(make(-5)).profiles[0]?.refresh.minutes).toBe(1);
+    expect(coerceConfig(make(30)).profiles[0]?.refresh.minutes).toBe(30);
+    // NaN is dropped, so resolveVars falls back to its default.
+    expect(coerceConfig(make(NaN)).profiles[0]?.refresh.minutes).toBeUndefined();
+  });
+
   it("rejects a profile with a bad replacement location", () => {
     const bad = {
       profiles: [
