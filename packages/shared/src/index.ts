@@ -14,3 +14,4 @@ export * from "./redact";
 export * from "./regex";
 export * from "./scope";
 export * from "./detect";
+export * from "./discovery";

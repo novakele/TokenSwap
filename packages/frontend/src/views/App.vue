@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import Button from "primevue/button";
 import {
+  buildTokenRequest,
   coerceConfig,
   type Config,
+  defaultGrant,
   type DetectedFlow,
   type ExtractionRule,
   extractToken,
@@ -32,6 +34,8 @@ const candidates = ref<DetectedFlow[]>([]);
 const reveal = ref(false);
 const busy = ref(false);
 const detecting = ref(false);
+const discoverUrl = ref("");
+const discovering = ref(false);
 const result = ref<TestRunResult | undefined>(undefined);
 const fileInput = ref<HTMLInputElement | undefined>(undefined);
 const runtime = ref<Record<string, ProfileRuntime>>({});
@@ -519,6 +523,44 @@ function deleteProfile(): void {
 function addStep(): void {
   active.value?.sequence.push(blankStep());
 }
+async function discoverOidc(): Promise<void> {
+  if (!active.value || discoverUrl.value.trim() === "") return;
+  discovering.value = true;
+  try {
+    const res = await sdk.backend.discover(discoverUrl.value.trim());
+    const endpoint = res.doc?.tokenEndpoint;
+    if (!res.ok || endpoint === undefined) {
+      sdk.window.showToast(res.message, { variant: "warning" });
+      return;
+    }
+    const grant = defaultGrant(res.doc!);
+    const step = buildTokenRequest(endpoint, grant);
+    if (step === undefined) {
+      sdk.window.showToast(
+        "The discovered token endpoint is not a usable URL.",
+        {
+          variant: "warning",
+        },
+      );
+      return;
+    }
+    active.value.sequence.push({
+      id: uid(),
+      name: `Token (${grant})`,
+      ...step,
+    });
+    sdk.window.showToast(
+      `Added a ${grant} token step — fill the credentials, add an Extract rule, then Save.`,
+      { variant: "success" },
+    );
+  } catch (err) {
+    sdk.window.showToast(`Discovery failed: ${String(err)}`, {
+      variant: "error",
+    });
+  } finally {
+    discovering.value = false;
+  }
+}
 function removeStep(i: number): void {
   active.value?.sequence.splice(i, 1);
 }
@@ -839,6 +881,27 @@ async function onImportFile(event: Event): Promise<void> {
               + Add step
             </button>
           </div>
+          <div class="mb-2 flex items-center gap-2">
+            <input
+              v-model="discoverUrl"
+              aria-label="OIDC issuer or discovery URL"
+              type="text"
+              placeholder="OIDC/OAuth2 issuer or .well-known URL, e.g. https://sso.shop.test/realm"
+              class="flex-1 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+              @keyup.enter="discoverOidc"
+            />
+            <button
+              class="text-caption text-fg-secondary"
+              :disabled="discovering"
+              @click="discoverOidc"
+            >
+              {{ discovering ? "Discovering…" : "Discover (OIDC)" }}
+            </button>
+          </div>
+          <p class="mb-3 text-caption text-fg-muted">
+            Fetches the server's <code>.well-known</code> metadata and adds a
+            token-endpoint login step for you to fill in.
+          </p>
           <div
             v-for="(s, i) in active.sequence"
             :key="s.id"

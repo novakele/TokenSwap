@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.3]
+
+- **OAuth2 / OpenID Connect discovery.** In the Login sequence section, paste an issuer or `.well-known` URL and press **Discover (OIDC)**. TokenSwap fetches the server's discovery document, reads its `token_endpoint`, and adds a ready-to-edit login step (a form POST to that endpoint with the right host/port/TLS and placeholder credentials) for you to fill in — no hand-typing the endpoint. It picks a `password` or `client_credentials` grant from what the server advertises; `authorization_code` is not auto-built because it needs a browser redirect (use the Browser-login section for that). Nothing is saved until you review and Save.
+
 ## [0.1.2]
 
 - **Reuse a Caido scope for a profile's hosts.** The Scope section has a **Hosts from** dropdown: pick **Active Caido scope** to follow whichever scope is selected in Caido (hosts update when you switch scopes) or a **named scope** to pin one. The profile's hosts come from the scope's allowlist and its denylist is excluded (shown as *Excluded:*), using the same glob syntax Caido uses. Host matching now supports a general `*` glob and an exclude list, so a linked scope matches exactly as Caido would.

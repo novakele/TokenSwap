@@ -8,8 +8,10 @@ import {
   decide,
   type DetectedFlow,
   detectFlows,
+  type DiscoveryResult,
   earliestJwtExpMs,
   emptyConfig,
+  fetchDiscovery,
   freshGuardState,
   type GuardState,
   headerSafe,
@@ -504,6 +506,13 @@ async function scanHistory(sdk: SDK, hosts: string[]): Promise<DetectedFlow[]> {
   return detectFlows(exchanges);
 }
 
+/** Fetch an OAuth2/OIDC discovery document so the frontend can prefill a
+ * token-endpoint login step. The GET uses the same `plugins: false` send as a
+ * login, so it never re-triggers our own hook; the logic lives in `shared`. */
+async function discover(sdk: SDK, url: string): Promise<DiscoveryResult> {
+  return fetchDiscovery(makeSend(sdk), url);
+}
+
 export type API = DefineAPI<{
   getConfig: typeof getConfig;
   saveConfig: typeof saveConfig;
@@ -511,6 +520,7 @@ export type API = DefineAPI<{
   getInjectionLog: typeof getInjectionLog;
   testRun: typeof testRun;
   scanHistory: typeof scanHistory;
+  discover: typeof discover;
 }>;
 
 export type BackendEvents = Record<string, never>;
@@ -522,6 +532,7 @@ export function init(sdk: SDK<API>) {
   sdk.api.register("getInjectionLog", getInjectionLog);
   sdk.api.register("testRun", testRun);
   sdk.api.register("scanHistory", scanHistory);
+  sdk.api.register("discover", discover);
 
   // The only hook that may modify a request before it is sent. It fires for a
   // host only when the user has mapped TokenSwap to it in Upstream Plugins.
