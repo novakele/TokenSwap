@@ -27,7 +27,6 @@ import {
   recordSuccess,
   referencedVars,
   requestMatches,
-  runSequence,
   runSequenceSession,
   safeError,
   type Send,
@@ -390,7 +389,7 @@ async function testRun(
     };
   }
   try {
-    const vars = await runSequence(profile, makeSend(sdk));
+    const { vars, jar } = await runSequenceSession(profile, makeSend(sdk));
     // A manual Test run reports what it captured; it must NOT touch the live
     // cache or clear a tripped breaker / the failure count (so it only bumps the
     // UI counters here, never `recordSuccess`). Writing the live cache or
@@ -410,8 +409,22 @@ async function testRun(
     });
     const host = profile.hosts[0]?.replace(/^\*\./, "api.") ?? "api.shop.test";
     const sample = `GET /api/example HTTP/1.1\r\nHost: ${host}\r\n\r\n`;
-    const preview = applyTargets(sample, profile.replace, shown);
+    let preview = applyTargets(sample, profile.replace, shown);
     const count = variables.length;
+
+    // Session replay: count the cookies the login established across the
+    // profile's hosts (never a name or value) and show the replayed Cookie
+    // header masked in the preview, so a cookie-session profile — which has no
+    // Replace targets — still reports something meaningful.
+    let sessionCookies = 0;
+    if (profile.replaySessionCookies === true) {
+      for (const h of profile.hosts) {
+        const ch = cookieHeaderFor(jar, h);
+        if (ch !== "") sessionCookies += ch.split("; ").length;
+      }
+      if (sessionCookies > 0)
+        preview = preview.replace(/\r\n\r\n/, `\r\nCookie: ${MASK}\r\n\r\n`);
+    }
     // Warn about replacements whose referenced value came back empty.
     const empty = new Set<string>();
     for (const t of profile.replace)
@@ -423,12 +436,22 @@ async function testRun(
         `No value was captured for ${[...empty].join(", ")}, so that replacement will be empty.`,
       );
     }
+    const session =
+      sessionCookies > 0
+        ? `Established a session (${String(sessionCookies)} cookie${sessionCookies === 1 ? "" : "s"}).`
+        : "";
+    const valuesMsg =
+      count > 0
+        ? `Obtained ${String(count)} value${count === 1 ? "" : "s"}.`
+        : "The sequence ran but no rule matched.";
     return {
-      ok: count > 0 && empty.size === 0,
+      ok: (count > 0 || sessionCookies > 0) && empty.size === 0,
       message:
-        count > 0
-          ? `Obtained ${count} value${count === 1 ? "" : "s"}.`
-          : "The sequence ran but no rule matched.",
+        session === ""
+          ? valuesMsg
+          : count > 0
+            ? `${valuesMsg} ${session}`
+            : session,
       variables,
       preview,
       warnings,

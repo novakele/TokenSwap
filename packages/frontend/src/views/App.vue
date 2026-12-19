@@ -147,6 +147,26 @@ const proactiveJwt = computed<boolean>({
   },
 });
 
+// Browser-login (SAML / SSO / form) options: follow the redirect chain during
+// the login, and replay the session cookies it establishes onto live traffic.
+const followRedirects = computed<boolean>({
+  get: () => active.value?.followRedirects ?? false,
+  set: (v) => {
+    if (active.value) active.value.followRedirects = v;
+  },
+});
+
+const replaySessionCookies = computed<boolean>({
+  get: () => active.value?.replaySessionCookies ?? false,
+  set: (v) => {
+    if (active.value) active.value.replaySessionCookies = v;
+  },
+});
+
+/** Shown literally in the help text (kept out of the template so Vue does not
+ * try to interpolate the braces). */
+const varFilterExample = "{{AuthState|unhtml|url}}";
+
 const statusCodesText = computed<string>({
   get: () => active.value?.refresh.statusCodes?.join(", ") ?? "",
   set: (text) => {
@@ -823,6 +843,42 @@ async function onImportFile(event: Event): Promise<void> {
               cookies)
             </label>
           </div>
+        </section>
+
+        <section class="mb-6">
+          <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
+            Browser login (SAML / SSO)
+          </h2>
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-caption text-fg-muted"
+              >Follow redirects during login</span
+            >
+            <Switch
+              v-model="followRedirects"
+              label="Follow redirects during login"
+              :options="onOffOptions"
+            />
+          </div>
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-caption text-fg-muted"
+              >Replay session cookies</span
+            >
+            <Switch
+              v-model="replaySessionCookies"
+              label="Replay session cookies"
+              :options="onOffOptions"
+            />
+          </div>
+          <p class="text-caption text-fg-muted">
+            For a login that redirects through an identity provider and keeps
+            the session in cookies (SAML/SSO, many form logins). TokenSwap
+            follows the login's redirects, then replays the cookies it collected
+            onto matching traffic. Chain a dynamic field with a filter, e.g.
+            <code class="rounded bg-surface-subtle px-1 font-mono">{{
+              varFilterExample
+            }}</code>, so a value like SAML's AuthState is decoded and encoded
+            for the form.
+          </p>
         </section>
 
         <section class="mb-2">
