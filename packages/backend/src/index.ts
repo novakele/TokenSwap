@@ -3,16 +3,22 @@ import { Body, RequestSpec } from "caido:utils";
 import {
   applyTargets,
   type Config,
+  decide,
   type DetectedFlow,
   detectFlows,
   emptyConfig,
+  freshGuardState,
+  type GuardState,
   headerSafe,
   type HistoryExchange,
   hostMatches,
   isCookieMerge,
+  LOGIN_TIMEOUT_MS,
   parseResponse,
   type Profile,
   type ProfileRuntime,
+  recordFailure,
+  recordSuccess,
   referencedVars,
   runSequence,
   type Send,
@@ -43,59 +49,17 @@ const cache = new Map<string, Cached>();
 /** In-flight logins, so concurrent requests share one token obtain. */
 const inflight = new Map<string, Promise<Record<string, string>>>();
 
-/** Live-injection state per profile, surfaced to the UI (never a secret). */
-const runtime = new Map<string, ProfileRuntime>();
-function stateOf(id: string): ProfileRuntime {
-  let r = runtime.get(id);
-  if (!r) {
-    r = { count: 0 };
-    runtime.set(id, r);
+/** Per-profile anti-lockout state. The decision logic is the pure, unit-tested
+ * `guard` module in `shared`; the backend only drives it with login outcomes
+ * and the current time, and maps it to the UI status line. */
+const guards = new Map<string, GuardState>();
+function guardOf(id: string): GuardState {
+  let g = guards.get(id);
+  if (!g) {
+    g = freshGuardState();
+    guards.set(id, g);
   }
-  return r;
-}
-
-/** Recent obtain times per profile (epoch ms), for the obtain-rate ceilings. */
-const obtainTimes = new Map<string, number[]>();
-
-/** Profiles stopped by the hard obtain ceiling (a login storm), until the
- * config is re-saved. A latch, so a storm cannot quietly resume on its own. */
-const stormStopped = new Set<string>();
-
-/** The base backoff after one failure; it doubles per consecutive failure. */
-const BASE_COOLDOWN_MS = 10_000;
-
-/** The longest the backoff grows to between attempts. */
-const MAX_COOLDOWN_MS = 5 * 60_000;
-
-/** Circuit breaker for FAILED logins (the login throws, captures nothing, or
- * hangs): after this many in a row, stop obtaining until the config is re-saved.
- * This is the primary anti-lockout guard — wrong credentials cannot keep
- * attempting and lock the user's own account. Kept below common lockout
- * thresholds (often 5). A login that SUCCEEDS proves the credentials are valid,
- * so it resets this count (sound: success here means the login itself worked;
- * a token that is then rejected downstream is handled by the obtain ceiling,
- * not this counter). */
-const MAX_CONSECUTIVE_FAILURES = 3;
-
-/** The backoff for `failures` consecutive failures: exponential, capped. */
-function cooldownFor(failures: number): number {
-  if (failures <= 0) return 0;
-  return Math.min(BASE_COOLDOWN_MS * 2 ** (failures - 1), MAX_COOLDOWN_MS);
-}
-
-/** Has the circuit breaker tripped at this failure count? */
-function brokeOff(failures: number): boolean {
-  return failures >= MAX_CONSECUTIVE_FAILURES;
-}
-
-/** The status message shown once the breaker has tripped. */
-function breakerMessage(failures: number): string {
-  return `stopped after ${String(failures)} failed logins to avoid locking the account; fix the login and Save to retry`;
-}
-
-/** The status message once the hard obtain ceiling has stopped the profile. */
-function stormMessage(): string {
-  return "stopped after too many logins in a short time to avoid locking the account; the token is not sticking — check the login and the invalidWhen / 401 rule, then Save to retry";
+  return g;
 }
 
 /** A fixed, non-sensitive message for a login error. Never echoes the raw error
@@ -107,26 +71,6 @@ function safeError(err: unknown): string {
   if (m.includes("timed out")) return "the login request timed out";
   return "the login request failed";
 }
-
-/** The hard ceiling on logins (obtains) themselves — the sound anti-lockout
- * guarantee for a token that logs in fine but is then rejected downstream (a
- * broken token, or an over-broad invalidWhen/401 rule), which re-obtains on
- * every rejection. Counting the logins is the only sound bound: no response can
- * prove a token "works", because we inject into every matching request whether
- * or not it needs auth, so a public 200 would otherwise defuse the guard. A
- * working profile obtains rarely (a cached token is reused until invalidated;
- * the interval is clamped to >= 1 minute), so neither window trips in normal
- * use. Hitting either stops the profile (a latch) until the config is re-saved.
- * Burst catches a fast storm; the long window catches a slow, steady one. */
-const OBTAIN_WINDOW_MS = 10_000;
-const MAX_OBTAINS_PER_WINDOW = 5;
-const OBTAIN_LONG_WINDOW_MS = 10 * 60_000;
-const MAX_OBTAINS_PER_LONG_WINDOW = 20;
-
-/** A login step that takes longer than this is treated as a failure, so a hung
- * auth server falls into the backoff instead of wedging every request for the
- * profile on a promise that never settles. */
-const LOGIN_TIMEOUT_MS = 30_000;
 
 /** Reject `p` if it has not settled within `ms`. */
 function withTimeout<T>(
@@ -232,43 +176,16 @@ async function obtain(
     const vars = await run;
     const now = Date.now();
     cache.set(profile.id, { vars, at: now });
-    const s = stateOf(profile.id);
-    s.obtainedAt = now;
-    s.count += 1;
-    // The login itself succeeded, so the credentials are valid: clear the
-    // failed-login count and backoff. (A token that is then rejected downstream
-    // is a successful login; it does not count here — the obtain ceiling below
-    // is what bounds that.)
-    s.failedAt = undefined;
-    s.failures = 0;
-    s.lastError = undefined;
-    // Hard obtain ceiling: record this login and, if the profile has logged in
-    // too many times in a short burst or over a long window, latch it stopped.
-    // This is the sound anti-lockout guard for a token that keeps being rejected
-    // right after it is obtained (a broken token, or an over-broad
-    // invalidWhen / 401 rule) and so re-obtains on every rejection.
-    const recent = (obtainTimes.get(profile.id) ?? []).filter(
-      (t) => now - t < OBTAIN_LONG_WINDOW_MS,
-    );
-    recent.push(now);
-    obtainTimes.set(profile.id, recent);
-    const inBurst = recent.filter((t) => now - t < OBTAIN_WINDOW_MS).length;
-    if (
-      inBurst >= MAX_OBTAINS_PER_WINDOW ||
-      recent.length >= MAX_OBTAINS_PER_LONG_WINDOW
-    ) {
-      stormStopped.add(profile.id);
-      s.failedAt = now;
-      s.lastError = stormMessage();
-    }
+    // The pure guard resets the failed-login count (a successful login proves
+    // the credentials are valid) and counts the login toward the obtain ceiling,
+    // latching the profile stopped if it is re-obtaining too often.
+    guards.set(profile.id, recordSuccess(guardOf(profile.id), now));
     return vars;
   } catch (err) {
-    const s = stateOf(profile.id);
-    s.failedAt = Date.now();
-    s.failures = (s.failures ?? 0) + 1;
-    s.lastError = brokeOff(s.failures)
-      ? breakerMessage(s.failures)
-      : safeError(err);
+    guards.set(
+      profile.id,
+      recordFailure(guardOf(profile.id), Date.now(), safeError(err)),
+    );
     throw err;
   } finally {
     inflight.delete(profile.id);
@@ -298,25 +215,15 @@ async function resolveVars(
     // "a token is cached" to tell our traffic from unrelated traffic.
     cache.delete(profile.id);
   }
-  // Hard obtain ceiling tripped: a login storm was stopped; do not obtain again
-  // until the config is re-saved (anti-lockout — see `obtain`).
-  if (stormStopped.has(profile.id) && !inflight.has(profile.id)) {
-    return undefined;
-  }
-  const s = runtime.get(profile.id);
-  const failures = s?.failures ?? 0;
-  // Circuit breaker: after too many consecutive FAILED logins, stop obtaining
-  // entirely until the config is re-saved. This is the anti-lockout guard — a
-  // broken login never keeps attempting and locking the user's own account.
-  if (failures >= MAX_CONSECUTIVE_FAILURES && !inflight.has(profile.id)) {
-    return undefined;
-  }
-  // Otherwise honour the exponential backoff since the last failure.
-  if (
-    s?.failedAt !== undefined &&
-    Date.now() - s.failedAt < cooldownFor(failures) &&
-    !inflight.has(profile.id)
-  ) {
+  // A login is already running: join it rather than start a second one,
+  // regardless of the guard (a login in flight is not a new attempt).
+  const existing = inflight.get(profile.id);
+  if (existing) return existing;
+  // Ask the pure guard whether a fresh login is allowed. It returns `false`
+  // when the breaker or the obtain ceiling has stopped the profile, or while a
+  // recent failure is still backing off — the anti-lockout guarantee. The
+  // request then passes through un-injected rather than hammering the login.
+  if (!decide(guards.get(profile.id) ?? freshGuardState(), Date.now()).obtain) {
     return undefined;
   }
   return obtain(sdk, profile);
@@ -332,14 +239,12 @@ function getConfig(_sdk: SDK): Config {
   return config;
 }
 
-/** Forget everything tracked for one profile (cache, runtime, backoff/breaker,
- * in-flight login, obtain history, storm latch). */
+/** Forget everything tracked for one profile (cached token, in-flight login,
+ * and the whole guard state: backoff, breaker and storm latch). */
 function resetProfileState(id: string): void {
   cache.delete(id);
-  runtime.delete(id);
   inflight.delete(id);
-  obtainTimes.delete(id);
-  stormStopped.delete(id);
+  guards.delete(id);
 }
 
 /** A canonical JSON string with object keys sorted at every depth, so two
@@ -370,10 +275,8 @@ function saveConfig(_sdk: SDK, next: Config): void {
   }
   for (const id of new Set([
     ...cache.keys(),
-    ...runtime.keys(),
-    ...obtainTimes.keys(),
+    ...guards.keys(),
     ...inflight.keys(),
-    ...stormStopped,
   ])) {
     if (!nextIds.has(id)) resetProfileState(id);
   }
@@ -383,13 +286,13 @@ function saveConfig(_sdk: SDK, next: Config): void {
 /** The live-injection state per profile id, for the UI status line. */
 function getRuntime(_sdk: SDK): Record<string, ProfileRuntime> {
   const out: Record<string, ProfileRuntime> = {};
-  for (const [id, s] of runtime) {
+  for (const [id, g] of guards) {
     out[id] = {
-      count: s.count,
-      obtainedAt: s.obtainedAt,
-      failedAt: s.failedAt,
-      failures: s.failures,
-      lastError: s.lastError,
+      count: g.count,
+      obtainedAt: g.obtainedAt,
+      failedAt: g.failedAt,
+      failures: g.failures,
+      lastError: g.lastError,
     };
   }
   return out;
@@ -413,15 +316,18 @@ async function testRun(
   }
   try {
     const vars = await runSequence(profile, makeSend(sdk));
-    const s = stateOf(profile.id);
-    s.obtainedAt = Date.now();
-    s.count += 1;
     // A manual Test run reports what it captured; it must NOT touch the live
-    // cache or clear a tripped breaker / the failure count. Writing the live
-    // cache here would let a one-off successful test silently re-enable a login
-    // that keeps getting rejected in live traffic (the breaker is bypassed
-    // because a cache hit is served before the breaker check). Recovery from a
+    // cache or clear a tripped breaker / the failure count (so it only bumps the
+    // UI counters here, never `recordSuccess`). Writing the live cache or
+    // resetting failures would let a one-off successful test silently re-enable
+    // a login that keeps getting rejected in live traffic. Recovery from a
     // tripped breaker happens by fixing the profile and Saving.
+    const g = guardOf(profile.id);
+    guards.set(profile.id, {
+      ...g,
+      count: g.count + 1,
+      obtainedAt: Date.now(),
+    });
     const shown: Record<string, string> = {};
     const variables = Object.entries(vars).map(([name, value]) => {
       shown[name] = reveal ? value : MASK;
@@ -453,12 +359,13 @@ async function testRun(
       warnings,
     };
   } catch (err) {
-    const s = stateOf(profile.id);
-    s.failedAt = Date.now();
-    s.failures = (s.failures ?? 0) + 1;
-    s.lastError = brokeOff(s.failures)
-      ? breakerMessage(s.failures)
-      : safeError(err);
+    // A failed Test run counts toward the breaker (conservative: it can only
+    // trip a stop, never clear one), so repeatedly testing a broken login still
+    // backs off.
+    guards.set(
+      profile.id,
+      recordFailure(guardOf(profile.id), Date.now(), safeError(err)),
+    );
     return {
       ok: false,
       message: `Could not obtain a token: ${safeError(err)}`,
