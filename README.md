@@ -31,6 +31,8 @@ Many apps expire their access token quickly. Instead of logging in again and pas
 
 From then on, TokenSwap obtains a token when one is needed and replaces it in your traffic automatically.
 
+Not every session is a bearer token. For a **SAML / SSO** login — a chain of redirects through an identity provider that ends in a session cookie — turn on **Follow redirects during login** and **Replay session cookies**, and TokenSwap drives the whole handshake and replays the resulting cookies. See [SAML / SSO](#saml--sso-a-browser-login-tokenswap-drives-for-you).
+
 You can build this by hand, or let **[Detect from history](#detect-from-history)** propose it from traffic you have already captured.
 
 ## Install
@@ -61,9 +63,9 @@ Click **Apply** on a candidate to load it as a new profile. **Nothing is applied
 
 ## Set up a profile by hand
 
-The settings panel has five parts — scope (1), login sequence (2), extract (3), replace (4) and refresh (5):
+The settings panel has six parts — scope (1), login sequence (2), extract (3), replace (4), browser login (5, optional — for SAML/SSO) and refresh (6):
 
-![The five parts of a TokenSwap profile: scope, login sequence, extract, replace and refresh](images/profile.webp)
+![The parts of a TokenSwap profile: scope, login sequence, extract, replace, browser login and refresh](images/profile.webp)
 
 On the TokenSwap page:
 
@@ -153,6 +155,28 @@ The login form carries a one-time CSRF token, and the server ties it to a sessio
 - **Login sequence** — two steps (port `8080`, TLS off): `GET /login.php`, then `POST /login.php` whose body carries `user_token={{USER_TOKEN}}` and whose `Cookie` header is `PHPSESSID={{SESSION}}`.
 - **Extract** (both read **step 0**) — **Regex** `name='user_token' value='([0-9a-f]+)'` over the **Body** → `USER_TOKEN`; **Regex** `PHPSESSID=([^;]+)` over the **Headers** → `SESSION`.
 - **Replace** — **header** `Cookie` = `PHPSESSID={{SESSION}}`.
+
+### SAML / SSO (a browser login TokenSwap drives for you)
+
+A SAML login is not one token — it is a short conversation: the app (the *service provider*) bounces you to an identity provider, you sign in there, and the identity provider posts a signed assertion back to the app, which sets a **session cookie**. A browser follows all those redirects and form posts for you. TokenSwap can do the same.
+
+Turn on both switches under **Browser login (SAML / SSO)**:
+
+- **Follow redirects during login** — each login step chases its `3xx` redirects (and auto-submit form posts you script) to the end, carrying cookies across every hop.
+- **Replay session cookies** — the cookies the login ends up with are replayed onto matching traffic, instead of (or alongside) a Replace rule. This is what keeps you logged in.
+
+A dynamic value you capture from an HTML page often needs re-encoding before it goes back into a form. Chain it with a filter: `{{VAR|url}}` percent-encodes it (so base64 and `&` survive a form body), and `{{VAR|unhtml}}` decodes the HTML entities a hidden field uses (`&amp;` → `&`). SAML's `AuthState` needs both — `{{AuthState|unhtml|url}}`.
+
+A worked SP-initiated example (made-up hosts `app.shop.test` / `sso.shop.test`):
+
+- **Login sequence** — three steps:
+  1. `GET https://app.shop.test/login` — the app redirects to the identity provider; following it lands on the sign-in form.
+  2. `POST https://sso.shop.test/login?AuthState={{AuthState|unhtml|url}}` with body `username=alex.martin@shop.test&password=…&AuthState={{AuthState|unhtml|url}}` — the identity provider answers with an auto-submit form holding the assertion.
+  3. `POST https://app.shop.test/acs` with body `SAMLResponse={{SAMLResponse|url}}&RelayState={{RelayState|url}}` — the app accepts the assertion and sets the session cookie.
+- **Extract** — **Regex** `name="AuthState" value="([^"]*)"` over **step 0**'s body → `AuthState`; `name="SAMLResponse" value="([^"]*)"` over **step 1** → `SAMLResponse`; `name="RelayState" value="([^"]*)"` over **step 1** → `RelayState`.
+- **Replace** — none needed; the session lives in cookies, so **Replay session cookies** carries it.
+
+**Test run** reports the session it established (how many cookies, never a name or value). As with any login, the safety ceiling applies — and here it matters most: driving the whole flow re-submits your SSO credentials on every re-obtain, so TokenSwap counts each login and will stop before it can lock out your single-sign-on account.
 
 Use **Test run** to confirm each one — it obtains the token and shows exactly where it is injected.
 

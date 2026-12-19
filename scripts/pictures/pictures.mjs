@@ -99,9 +99,10 @@ if (wanted("profile")) {
     } catch (e) {
       console.log("profile cleanup skipped:", e.message);
     }
-    // Taller than before: the form now also carries the optional Scope filter
-    // and the extra Refresh options, so the whole anatomy still fits one frame.
-    await page.setViewportSize({ width: 1440, height: 1780 });
+    // Taller than before: the form now also carries the optional Scope filter,
+    // the Browser-login (SAML/SSO) section and the extra Refresh options, so the
+    // whole anatomy still fits one frame.
+    await page.setViewportSize({ width: 1440, height: 2040 });
     await page.evaluate(() => {
       const a = document.querySelector("aside");
       if (a) a.scrollTop = 0;
@@ -111,7 +112,8 @@ if (wanted("profile")) {
     await markHeading(page, "Login sequence", 2);
     await markHeading(page, "Extract", 3);
     await markHeading(page, "Replace", 4);
-    await markHeading(page, "Refresh", 5);
+    await markHeading(page, "Browser login (SAML / SSO)", 5);
+    await markHeading(page, "Refresh", 6);
     await still(page, path.join(OUT, "profile.webp"));
     await unmark(page);
     await page.setViewportSize({ width: 1440, height: 800 });
