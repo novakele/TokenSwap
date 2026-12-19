@@ -127,6 +127,13 @@ function coerceProfile(value: unknown, i: number): Profile {
     refreshRaw.invalidWhen !== ""
   )
     refresh.invalidWhen = refreshRaw.invalidWhen;
+  if (refreshRaw.proactiveJwt === true) refresh.proactiveJwt = true;
+  if (
+    typeof refreshRaw.jwtSkewSeconds === "number" &&
+    Number.isFinite(refreshRaw.jwtSkewSeconds) &&
+    refreshRaw.jwtSkewSeconds >= 0
+  )
+    refresh.jwtSkewSeconds = Math.floor(refreshRaw.jwtSkewSeconds);
 
   const sequence = Array.isArray(value.sequence) ? value.sequence : [];
   const rules = Array.isArray(value.rules) ? value.rules : [];

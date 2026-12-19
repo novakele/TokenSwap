@@ -6,6 +6,7 @@ import {
   decide,
   type DetectedFlow,
   detectFlows,
+  earliestJwtExpMs,
   emptyConfig,
   freshGuardState,
   type GuardState,
@@ -39,10 +40,13 @@ import {
  */
 let config: Config = emptyConfig();
 
-/** Captured variables per profile, with when they were obtained. */
+/** Captured variables per profile, with when they were obtained and, for a JWT
+ * value, when it expires (epoch ms) — computed once here so proactive refresh
+ * does not re-parse the token on every request. */
 interface Cached {
   vars: Record<string, string>;
   at: number;
+  exp?: number;
 }
 const cache = new Map<string, Cached>();
 
@@ -175,7 +179,7 @@ async function obtain(
   try {
     const vars = await run;
     const now = Date.now();
-    cache.set(profile.id, { vars, at: now });
+    cache.set(profile.id, { vars, at: now, exp: earliestJwtExpMs(vars) });
     // The pure guard resets the failed-login count (a successful login proves
     // the credentials are valid) and counts the login toward the obtain ceiling,
     // latching the profile stopped if it is re-obtaining too often.
@@ -201,18 +205,36 @@ async function resolveVars(
 ): Promise<Record<string, string> | undefined> {
   const hit = cache.get(profile.id);
   if (hit) {
-    if (profile.refresh.mode === "missing") return hit.vars;
-    // Guard against a 0, negative, or NaN interval (a cleared field), which
-    // would make the cache never look fresh and re-obtain on every request.
-    const mins = profile.refresh.minutes;
-    const ms =
-      (typeof mins === "number" && Number.isFinite(mins) && mins >= 1
-        ? mins
-        : 50) * 60_000;
-    if (Date.now() - hit.at < ms) return hit.vars;
-    // Stale (interval elapsed): drop it so we do not pass a request through
-    // un-injected while a token is still cached — the response hook keys off
-    // "a token is cached" to tell our traffic from unrelated traffic.
+    const now = Date.now();
+    let stale = false;
+    if (profile.refresh.mode === "interval") {
+      // Guard against a 0, negative, or NaN interval (a cleared field), which
+      // would make the cache never look fresh and re-obtain on every request.
+      const mins = profile.refresh.minutes;
+      const ms =
+        (typeof mins === "number" && Number.isFinite(mins) && mins >= 1
+          ? mins
+          : 50) * 60_000;
+      if (now - hit.at >= ms) stale = true;
+    }
+    // Proactive JWT refresh: re-obtain shortly before the token's own `exp`,
+    // rather than waiting for a 401. Applies on top of whatever the mode says.
+    if (
+      !stale &&
+      profile.refresh.proactiveJwt === true &&
+      hit.exp !== undefined
+    ) {
+      const skewRaw = profile.refresh.jwtSkewSeconds;
+      const skewMs =
+        (typeof skewRaw === "number" && Number.isFinite(skewRaw) && skewRaw >= 0
+          ? skewRaw
+          : 30) * 1000;
+      if (now >= hit.exp - skewMs) stale = true;
+    }
+    if (!stale) return hit.vars;
+    // Stale: drop it so we do not pass a request through un-injected while a
+    // token is still cached — the response hook keys off "a token is cached" to
+    // tell our traffic from unrelated traffic.
     cache.delete(profile.id);
   }
   // A login is already running: join it rather than start a second one,

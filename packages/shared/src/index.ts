@@ -7,6 +7,7 @@ export * from "./inject";
 export * from "./engine";
 export * from "./refresh";
 export * from "./guard";
+export * from "./jwt";
 export * from "./regex";
 export * from "./scope";
 export * from "./detect";

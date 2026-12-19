@@ -56,6 +56,11 @@ export interface RefreshPolicy {
   /** Also drop the cached token when the response body matches this regex, for
    * APIs that soft-fail with a 200 (e.g. GraphQL `"code":"UNAUTHENTICATED"`). */
   invalidWhen?: string;
+  /** For a JWT value, re-obtain shortly before its `exp` instead of waiting for
+   * a 401 — proactive refresh. Applies on top of the mode above. */
+  proactiveJwt?: boolean;
+  /** How many seconds before a JWT's `exp` to re-obtain (default 30). */
+  jwtSkewSeconds?: number;
 }
 
 /** One host scope with its sequence, rules and replacements. */
