@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.2]
+
 - **Reuse a Caido scope for a profile's hosts.** The Scope section has a **Hosts from** dropdown: pick **Active Caido scope** to follow whichever scope is selected in Caido (hosts update when you switch scopes) or a **named scope** to pin one. The profile's hosts come from the scope's allowlist and its denylist is excluded (shown as *Excluded:*), using the same glob syntax Caido uses. Host matching now supports a general `*` glob and an exclude list, so a linked scope matches exactly as Caido would.
 
 ## [0.1.1]
