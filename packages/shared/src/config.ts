@@ -186,6 +186,49 @@ function coerceProfile(value: unknown, i: number): Profile {
     profile.scopeId = value.scopeId;
   if (value.scopeFollowCurrent === true) profile.scopeFollowCurrent = true;
 
+  // Live-capture rules (scraped from live responses) — same shape as Extract.
+  if (Array.isArray(value.liveCaptures)) {
+    const lc = value.liveCaptures.map((r, j) =>
+      coerceRule(r, `${where}.liveCaptures[${j}]`),
+    );
+    if (lc.length > 0) profile.liveCaptures = lc;
+  }
+
+  // Optional post-login health check.
+  if (isObject(value.healthCheck) && isObject(value.healthCheck.request)) {
+    const hc: NonNullable<Profile["healthCheck"]> = {
+      request: coerceStep(
+        value.healthCheck.request,
+        `${where}.healthCheck.request`,
+      ),
+    };
+    if (Array.isArray(value.healthCheck.status)) {
+      const codes = [
+        ...new Set(
+          value.healthCheck.status.filter(
+            (c): c is number =>
+              typeof c === "number" &&
+              Number.isInteger(c) &&
+              c >= 100 &&
+              c <= 599,
+          ),
+        ),
+      ];
+      if (codes.length > 0) hc.status = codes;
+    }
+    if (
+      typeof value.healthCheck.bodyMatches === "string" &&
+      value.healthCheck.bodyMatches !== ""
+    )
+      hc.bodyMatches = value.healthCheck.bodyMatches;
+    if (
+      typeof value.healthCheck.bodyAbsent === "string" &&
+      value.healthCheck.bodyAbsent !== ""
+    )
+      hc.bodyAbsent = value.healthCheck.bodyAbsent;
+    profile.healthCheck = hc;
+  }
+
   return profile;
 }
 

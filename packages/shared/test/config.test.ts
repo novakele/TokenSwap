@@ -48,6 +48,40 @@ describe("config import/export", () => {
     expect(restored).toEqual(sample);
   });
 
+  it("preserves healthCheck and liveCaptures across export + import", () => {
+    const withExtras: Config = {
+      profiles: [
+        {
+          ...sample.profiles[0]!,
+          liveCaptures: [
+            {
+              id: "lc1",
+              name: "CSRF",
+              method: "regex",
+              pattern: 'name="csrf" value="([^"]+)"',
+              from: "body",
+            },
+          ],
+          healthCheck: {
+            request: {
+              id: "hc1",
+              name: "Health check",
+              host: "api.shop.test",
+              port: 443,
+              tls: true,
+              raw: "GET /api/me HTTP/1.1\r\nHost: api.shop.test\r\n\r\n",
+            },
+            status: [200, 204],
+            bodyMatches: '"email"',
+            bodyAbsent: "please log in",
+          },
+        },
+      ],
+    };
+    const restored = parseConfig(serializeConfig(withExtras));
+    expect(restored).toEqual(withExtras);
+  });
+
   it("writes a versioned export envelope", () => {
     const parsed: unknown = JSON.parse(serializeConfig(sample));
     expect(parsed).toMatchObject({ format: "tokenswap", version: 1 });
