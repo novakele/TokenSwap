@@ -237,6 +237,18 @@ Use **Export** to download all your profiles as a JSON file, and **Import** to l
 
 **Recent injections** — once traffic is flowing, the panel lists where and when a token was last injected (method, path, profile), newest first. It never shows a captured value, so it is safe to glance at while you work.
 
+## Access check (test for broken access control)
+
+Updating and re-authenticating several users by hand to test one endpoint is tedious. Open **Access check** (below Test run), paste a request, and pick which profiles to replay it as — each is a logged-in identity, so you can add an admin, a regular user and a second user as separate profiles. Add the **Unauthenticated** baseline too.
+
+TokenSwap sends the request once per identity, injecting that profile's token (obtained through the same anti-lockout guard as live traffic), and compares the responses:
+
+- **same** — two different identities (or the unauthenticated baseline) got a byte-identical success. That is the broken-access-control signal: one of them is seeing data it should not (IDOR / BOLA), or the endpoint is not protected at all.
+- **denied** — a `401`/`403`/`404`, i.e. proper authorization.
+- **ok** — a distinct response, as expected.
+
+Only the status, response length and the verdict are shown — never the response body, which may hold another user's data.
+
 ## Secrets are redacted
 
 Tokens are secrets. TokenSwap hides captured values in the Test run panel until you choose to show them, never records a token, and never shows a secret's length. Check the preview before you share it.

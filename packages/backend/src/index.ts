@@ -2,6 +2,8 @@ import type { DefineAPI, SDK } from "caido:plugin";
 import { Body, RequestSpec } from "caido:utils";
 import {
   applyTargets,
+  bodyFingerprint,
+  compareMatrix,
   type Config,
   cookieHeaderFor,
   type CookieJar,
@@ -23,6 +25,8 @@ import {
   jarHasHost,
   LOGIN_TIMEOUT_MS,
   MASK,
+  type MatrixInput,
+  type MatrixResult,
   parseResponse,
   type Profile,
   type ProfileRuntime,
@@ -253,6 +257,29 @@ function makeSend(sdk: SDK): Send {
   };
 }
 
+/** Apply a profile's Replace rules — and its session cookies — to a raw
+ * request, producing the exact bytes live traffic would carry for the obtained
+ * token. The same injection path the health check and the access matrix reuse. */
+function injectInto(
+  profile: Profile,
+  result: SequenceResult,
+  host: string,
+  raw: string,
+): string {
+  const targets = [...profile.replace];
+  if (profile.replaySessionCookies === true) {
+    const cookies = cookieHeaderFor(result.jar, host);
+    if (cookies !== "")
+      targets.push({
+        location: "header",
+        name: "Cookie",
+        format: cookies,
+        merge: true,
+      });
+  }
+  return applyTargets(raw, targets, result.vars);
+}
+
 /** Send a profile's post-login health-check request carrying the freshly
  * obtained token — the same Replace rules and session cookies live traffic
  * gets — and return just the status and body for `evaluateHealth`. */
@@ -262,23 +289,11 @@ async function sendHealthCheck(
   result: SequenceResult,
   hc: SequenceStep,
 ): Promise<{ status: number; body: string }> {
-  const targets = [...profile.replace];
-  if (profile.replaySessionCookies === true) {
-    const cookies = cookieHeaderFor(result.jar, hc.host);
-    if (cookies !== "")
-      targets.push({
-        location: "header",
-        name: "Cookie",
-        format: cookies,
-        merge: true,
-      });
-  }
-  const raw = applyTargets(hc.raw, targets, result.vars);
   const resp = await makeSend(sdk)({
     host: hc.host,
     port: hc.port,
     tls: hc.tls,
-    raw,
+    raw: injectInto(profile, result, hc.host, hc.raw),
   });
   return { status: resp.status, body: resp.body };
 }
@@ -665,6 +680,95 @@ async function discover(sdk: SDK, url: string): Promise<DiscoveryResult> {
   return fetchDiscovery(makeSend(sdk), url);
 }
 
+/** Replay one request under several identities (and optionally with no token)
+ * and compare the responses, to spot broken access control — a request that
+ * returns the same success for two different users, or for an unauthenticated
+ * baseline. Each identity's token is obtained through the normal guard, so this
+ * respects the anti-lockout bounds. Returns only status / length / verdict per
+ * identity — never a response body, which may hold sensitive data. */
+async function runAccessMatrix(
+  sdk: SDK,
+  input: MatrixInput,
+): Promise<MatrixResult> {
+  const send = makeSend(sdk);
+  const target = { host: input.host, port: input.port, tls: input.tls };
+  const observations: Parameters<typeof compareMatrix>[0] = [];
+  for (const id of input.profileIds) {
+    const profile = config.profiles.find((p) => p.id === id);
+    if (!profile) {
+      observations.push({
+        label: `(unknown profile)`,
+        profileId: id,
+        status: 0,
+        length: 0,
+        fingerprint: "",
+        error: "profile not found",
+      });
+      continue;
+    }
+    try {
+      const resolved = await resolveVars(sdk, profile);
+      if (resolved === undefined) {
+        observations.push({
+          label: profile.name,
+          profileId: id,
+          status: 0,
+          length: 0,
+          fingerprint: "",
+          error: "no token (the login backed off or stopped)",
+        });
+        continue;
+      }
+      const raw = injectInto(profile, resolved, input.host, input.raw);
+      const resp = await send({ ...target, raw });
+      observations.push({
+        label: profile.name,
+        profileId: id,
+        status: resp.status,
+        length: utf8Length(resp.body),
+        fingerprint: bodyFingerprint(resp.body),
+      });
+    } catch (err) {
+      observations.push({
+        label: profile.name,
+        profileId: id,
+        status: 0,
+        length: 0,
+        fingerprint: "",
+        error: safeError(err),
+      });
+    }
+  }
+  if (input.includeUnauthenticated === true) {
+    try {
+      const resp = await send({ ...target, raw: input.raw });
+      observations.push({
+        label: "Unauthenticated",
+        status: resp.status,
+        length: utf8Length(resp.body),
+        fingerprint: bodyFingerprint(resp.body),
+      });
+    } catch (err) {
+      observations.push({
+        label: "Unauthenticated",
+        status: 0,
+        length: 0,
+        fingerprint: "",
+        error: safeError(err),
+      });
+    }
+  }
+  const rows = compareMatrix(observations);
+  const flagged = rows.filter((r) => r.verdict === "same").length;
+  const message =
+    observations.length === 0
+      ? "Select at least one identity to compare."
+      : flagged > 0
+        ? `${String(flagged)} response${flagged === 1 ? "" : "s"} identical across identities — review for broken access control.`
+        : "No identical responses across identities.";
+  return { rows, message };
+}
+
 export type API = DefineAPI<{
   getConfig: typeof getConfig;
   saveConfig: typeof saveConfig;
@@ -673,6 +777,7 @@ export type API = DefineAPI<{
   testRun: typeof testRun;
   scanHistory: typeof scanHistory;
   discover: typeof discover;
+  runAccessMatrix: typeof runAccessMatrix;
 }>;
 
 export type BackendEvents = Record<string, never>;
@@ -685,6 +790,7 @@ export function init(sdk: SDK<API>) {
   sdk.api.register("testRun", testRun);
   sdk.api.register("scanHistory", scanHistory);
   sdk.api.register("discover", discover);
+  sdk.api.register("runAccessMatrix", runAccessMatrix);
 
   // The only hook that may modify a request before it is sent. It fires for a
   // host only when the user has mapped TokenSwap to it in Upstream Plugins.

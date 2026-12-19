@@ -11,6 +11,7 @@ import {
   type InjectionEvent,
   looksRiskyRegex,
   MASK,
+  type MatrixRow,
   parseConfig,
   parseResponse,
   type Profile,
@@ -573,6 +574,56 @@ function deleteProfile(): void {
 function addStep(): void {
   active.value?.sequence.push(blankStep());
 }
+// Access check: replay one request under several identities to spot broken
+// access control.
+const matrixRaw = ref<string>(
+  "GET /api/orders/1 HTTP/1.1\r\nHost: api.shop.test\r\n\r\n",
+);
+const matrixHost = ref<string>("api.shop.test");
+const matrixPort = ref<number>(443);
+const matrixTls = ref<boolean>(true);
+const matrixSelected = ref<Record<string, boolean>>({});
+const matrixUnauth = ref<boolean>(true);
+const matrixRows = ref<MatrixRow[]>([]);
+const matrixMessage = ref<string>("");
+const matrixBusy = ref<boolean>(false);
+
+async function runMatrix(): Promise<void> {
+  const ids = store.value
+    .filter((p) => matrixSelected.value[p.id] === true)
+    .map((p) => p.id);
+  if (ids.length === 0 && !matrixUnauth.value) {
+    sdk.window.showToast("Pick at least one identity (or the baseline).", {
+      variant: "warning",
+    });
+    return;
+  }
+  matrixBusy.value = true;
+  try {
+    const res = await sdk.backend.runAccessMatrix({
+      raw: matrixRaw.value.replace(/\r?\n/g, "\r\n"),
+      host: matrixHost.value.trim(),
+      port: matrixPort.value,
+      tls: matrixTls.value,
+      profileIds: ids,
+      includeUnauthenticated: matrixUnauth.value,
+    });
+    matrixRows.value = res.rows;
+    matrixMessage.value = res.message;
+  } catch (err) {
+    matrixMessage.value = `Access check failed: ${String(err)}`;
+    matrixRows.value = [];
+  } finally {
+    matrixBusy.value = false;
+  }
+}
+function matrixVerdictClass(v: string): string {
+  if (v === "same") return "font-bold text-fg-danger";
+  if (v === "denied") return "text-fg-secondary";
+  if (v === "error") return "text-fg-subtle";
+  return "text-fg-muted";
+}
+
 async function discoverOidc(): Promise<void> {
   if (!active.value || discoverUrl.value.trim() === "") return;
   discovering.value = true;
@@ -1683,6 +1734,121 @@ async function onImportFile(event: Event): Promise<void> {
                 >{{ result.preview }}</pre>
             </div>
           </template>
+
+          <!-- Access check: replay one request under several identities -->
+          <details class="mt-6 rounded border border-line-subtle">
+            <summary class="cursor-pointer px-3 py-2 text-caption font-bold">
+              Access check
+              <span class="font-regular text-fg-muted"
+                >— replay one request as each identity to spot broken access
+                control</span
+              >
+            </summary>
+            <div class="border-t border-line-subtle p-3">
+              <div class="mb-2 flex items-center gap-2">
+                <input
+                  v-model="matrixHost"
+                  aria-label="Access check host"
+                  placeholder="host"
+                  type="text"
+                  class="min-w-0 flex-1 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+                />
+                <input
+                  v-model.number="matrixPort"
+                  aria-label="Access check port"
+                  type="number"
+                  min="1"
+                  class="w-16 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+                />
+                <label
+                  class="flex items-center gap-1 text-caption text-fg-muted"
+                >
+                  <input
+                    v-model="matrixTls"
+                    type="checkbox"
+                    aria-label="Access check TLS"
+                  />
+                  TLS
+                </label>
+              </div>
+              <label class="mb-1 block text-caption text-fg-muted"
+                >Request (raw — sent as each identity, with that profile's token
+                injected)</label
+              >
+              <textarea
+                v-model="matrixRaw"
+                spellcheck="false"
+                rows="6"
+                class="mb-2 w-full resize-y rounded border border-line-subtle bg-surface-subtle p-2 font-mono text-caption leading-relaxed"
+              ></textarea>
+              <div class="mb-2">
+                <span class="mb-1 block text-caption text-fg-muted"
+                  >Identities</span
+                >
+                <label
+                  v-for="p in store"
+                  :key="p.id"
+                  class="mr-3 inline-flex items-center gap-1 text-caption text-fg-muted"
+                >
+                  <input
+                    v-model="matrixSelected[p.id]"
+                    type="checkbox"
+                    :aria-label="`Test as ${p.name}`"
+                  />
+                  {{ p.name }}
+                </label>
+                <label
+                  class="mr-3 inline-flex items-center gap-1 text-caption text-fg-muted"
+                >
+                  <input
+                    v-model="matrixUnauth"
+                    type="checkbox"
+                    aria-label="Include unauthenticated baseline"
+                  />
+                  Unauthenticated
+                </label>
+              </div>
+              <Button
+                label="Run access check"
+                size="small"
+                :loading="matrixBusy"
+                @click="runMatrix"
+              />
+              <p v-if="matrixMessage" class="mt-2 text-caption text-fg-muted">
+                {{ matrixMessage }}
+              </p>
+              <table
+                v-if="matrixRows.length > 0"
+                class="mt-2 w-full text-caption"
+              >
+                <thead>
+                  <tr class="text-left text-fg-muted">
+                    <th class="py-1 pr-2 font-regular">Identity</th>
+                    <th class="py-1 pr-2 font-regular">Status</th>
+                    <th class="py-1 pr-2 font-regular">Length</th>
+                    <th class="py-1 font-regular">Verdict</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(row, i) in matrixRows"
+                    :key="i"
+                    class="border-t border-line-subtle"
+                  >
+                    <td class="py-1 pr-2">{{ row.label }}</td>
+                    <td class="py-1 pr-2 font-mono">{{ row.status || "—" }}</td>
+                    <td class="py-1 pr-2 font-mono">{{ row.length }}</td>
+                    <td class="py-1">
+                      <span :class="matrixVerdictClass(row.verdict)">{{
+                        row.verdict
+                      }}</span>
+                      <span class="text-fg-subtle"> · {{ row.note }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
         </div>
 
         <!-- Footer -->
