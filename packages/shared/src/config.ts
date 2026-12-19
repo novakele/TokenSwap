@@ -83,11 +83,13 @@ function coerceTarget(value: unknown, where: string): ReplaceTarget {
   ) {
     throw new Error(`${where}.location must be header, body, query or form.`);
   }
-  return {
+  const target: ReplaceTarget = {
     location,
     name: asString(value.name, `${where}.name`),
     format: asString(value.format, `${where}.format`),
   };
+  if (value.merge === true) target.merge = true;
+  return target;
 }
 
 function coerceProfile(value: unknown, i: number): Profile {

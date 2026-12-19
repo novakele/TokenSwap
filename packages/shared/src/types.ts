@@ -34,6 +34,9 @@ export interface ReplaceTarget {
   name: string;
   /** Value template, e.g. `Bearer {{ACCESS_TOKEN}}`. */
   format: string;
+  /** For the Cookie header: upsert this cookie into the existing header instead
+   * of replacing the whole header, so other cookies on the request survive. */
+  merge?: boolean;
 }
 
 /** When to obtain a fresh token. */
@@ -84,4 +87,18 @@ export interface TestRunResult {
   variables: TestRunVariable[];
   /** A sample outgoing request with the values injected (masked by default). */
   preview: string;
+  /** Non-fatal notes, e.g. a replacement whose value came back empty. */
+  warnings: string[];
+}
+
+/** Per-profile live-injection state, for the plugin's status line. No secrets. */
+export interface ProfileRuntime {
+  /** How many times a token has been obtained for this profile. */
+  count: number;
+  /** When a token was last obtained (epoch ms). */
+  obtainedAt?: number;
+  /** When obtaining last failed (epoch ms). */
+  failedAt?: number;
+  /** The last failure message (never a token). */
+  lastError?: string;
 }

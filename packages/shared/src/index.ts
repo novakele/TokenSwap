@@ -6,4 +6,5 @@ export * from "./extract";
 export * from "./inject";
 export * from "./engine";
 export * from "./refresh";
+export * from "./scope";
 export * from "./detect";

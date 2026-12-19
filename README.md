@@ -13,6 +13,7 @@ Keep an authenticated session alive while you test, for [Caido](https://caido.io
 - [Extract: capture a token](#extract-capture-a-token)
 - [Replace: inject the token](#replace-inject-the-token)
 - [Refresh: when to obtain a new token](#refresh-when-to-obtain-a-new-token)
+- [Under load, and when a login fails](#under-load-and-when-a-login-fails)
 - [Examples by auth type](#examples-by-auth-type)
 - [Profiles: save, switch, import/export](#profiles-save-switch-importexport)
 - [Test run](#test-run)
@@ -67,7 +68,7 @@ The settings panel has five parts — scope (1), login sequence (2), extract (3)
 On the TokenSwap page:
 
 1. **Profile → Name**: a label for this profile.
-2. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`.
+2. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`. A `*.example.com` entry matches every subdomain (but not the bare domain). Map the same hosts in **Settings → Upstream Plugins** too.
 3. **Login sequence**: paste the raw request that obtains the token, and set its **host**, **port** and **TLS** — these decide where the request is actually sent. Add more steps with **+ Add step**. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
 
 ## Extract: capture a token
@@ -89,6 +90,10 @@ Choose where the token goes in each outgoing request. Add more with **+ Add**.
 - **Body (JSON)** — a top-level field in a JSON body.
 - **Form** — a field in an `application/x-www-form-urlencoded` body.
 
+For a `Cookie` header, tick **Merge into the existing Cookie header** so your session cookie is upserted into whatever cookies the request already carries, instead of replacing the whole header (which would drop a CSRF cookie, consent, load-balancer affinity, and the like).
+
+If two profiles both cover a host, the one **first in the list** does the live injecting — not necessarily the one selected in the picker. TokenSwap warns you when scopes overlap.
+
 ## Refresh: when to obtain a new token
 
 Under **Refresh**, choose when TokenSwap obtains a fresh token:
@@ -98,7 +103,16 @@ Under **Refresh**, choose when TokenSwap obtains a fresh token:
 - **Re-obtain on 401/403** — also drop the cached token when the host rejects a request with one of those status codes, so the next request obtains a new one.
 - **Re-obtain when the response body matches** — a regex for APIs that soft-fail with a `200` and put the error in the body. GraphQL is the common case: an expired token comes back as `200 OK` with `"code":"UNAUTHENTICATED"` in the JSON, which the status check above would miss. Set this to e.g. `UNAUTHENTICATED` and TokenSwap drops the cached token on a match.
 
-The last two are reactive: the response that reveals the stale token still fails, and the *next* request obtains a fresh one. **On interval** is the only one that refreshes before anything fails.
+The last two are reactive: the response that reveals the stale token still fails, and the *next* request obtains a fresh one. **On interval** is the only one that refreshes before anything fails, and it fires lazily — on the first request after the interval has elapsed, not on a background clock.
+
+Make the body regex specific: match the error envelope (e.g. `"code":\s*"UNAUTHENTICATED"`), not a bare word that could appear in a normal response. Note that a GraphQL *partial success* returns `200` with both `data` and `errors`, so an over-broad regex can re-login on a response that was mostly fine. The scan looks only at text responses and the first 64 KB.
+
+## Under load, and when a login fails
+
+- **One login at a time.** When many requests arrive at once with no cached token (a scan, a page's parallel calls), they share a single login instead of each starting their own.
+- **Backs off on failure.** If a login fails or captures nothing, TokenSwap waits a few seconds before trying again, and in the meantime passes requests through untouched rather than injecting an empty token or hammering the auth server.
+- **Status.** The Test run panel shows a **Live injection** line — when a token was last obtained, or the last error — so you can tell at a glance whether injection is working.
+- The first request after a cold start waits for the login to finish before it is sent; later requests reuse the cached token.
 
 ## Examples by auth type
 

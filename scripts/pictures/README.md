@@ -3,9 +3,11 @@
 Scripts that take TokenSwap's README images and GIFs from a real Caido, with
 made-up data, and check them against the Caido store's limits.
 
-`lib/` is copied from `caido-plugin-design/tools/readme-media` — fix bugs there
-first, then copy the files back here. It is a separate package (its own
-`node_modules`), outside the plugin build.
+The engine (Caido helpers, recording, the store-limit check) comes from the
+shared [`caido-pictures`](https://git.breakme.ca/reparationlanglois/Caido-pictures)
+package — fix it there, then bump its version in `package.json`. The files here
+are TokenSwap's own. This is a separate package (its own `node_modules`), outside
+the plugin build.
 
 ## Files
 
@@ -46,7 +48,7 @@ CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node pictures.mjs   # detect pro
 CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node examples.mjs   # jwt cookie csrf
 
 # 5. check Caido's limits, then copy out/* into ../../images/
-node lib/check.mjs ../../README.md
+pnpm check
 ```
 
 Each image is checked as ≤ 100 KB WebP, a GIF ≤ 40 million pixels, the README

@@ -15,4 +15,9 @@ First version.
 - **Editing a login step**: set each step's **host**, **port** and **TLS** so a hand-built profile can target any service; the regex rule picks whether it reads the **body or the header block**; the request box is roomier and resizable.
 - **Hand-typed requests just work**: bare `LF` line endings are accepted (not only CRLF) and the `Content-Length` is corrected to match the body before sending.
 - The README includes recorded, build-it-by-hand walkthroughs for the common auth types (JWT bearer, session cookie, and a two-step CSRF form login).
+- **Holds up under load**: concurrent requests with no cached token share a single login (no stampede); a failed or empty login backs off for a few seconds and passes requests through un-injected rather than hammering the auth server or sending an empty token. The Test run panel shows a **Live injection** status line (last obtained / last error).
+- **Cookie merge**: a `Cookie` replacement can upsert its cookie into the request's existing Cookie header instead of replacing the whole header, so other cookies survive.
+- **Wildcard scope**: a `*.example.com` entry in a profile's hosts matches every subdomain.
+- **Test run warns** when a replacement's value came back empty, so a mis-wired rule is not silently injecting nothing.
+- The body-match re-obtain only scans text responses and the first 64 KB, and the docs note how to keep the regex specific (GraphQL partial-success caveat).
 - Runs on Caido's `onUpstream` hook; obtains tokens with `sdk.requests.send({ plugins: false })` so it never re-triggers itself.

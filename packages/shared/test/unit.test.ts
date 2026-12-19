@@ -5,11 +5,14 @@ import {
   extractToken,
   getHeader,
   getJsonPath,
+  isCookieMerge,
   parseMessage,
   parseResponse,
+  referencedVars,
   serializeMessage,
   setHeader,
   substituteVars,
+  upsertCookie,
   upsertForm,
 } from "../src";
 
@@ -168,5 +171,76 @@ describe("applyTargets", () => {
     const m = parseMessage(out);
     expect(m.body).toBe('{"token":"z"}');
     expect(getHeader(m, "content-length")).toBe("13");
+  });
+
+  it("merges a cookie into the existing Cookie header, keeping the others", () => {
+    const out = applyTargets(
+      "GET /a HTTP/1.1\r\nHost: api.shop.test\r\nCookie: theme=dark; SESSION=old\r\n\r\n",
+      [
+        {
+          location: "header",
+          name: "Cookie",
+          format: "SESSION={{T}}",
+          merge: true,
+        },
+      ],
+      { T: "new" },
+    );
+    expect(getHeader(parseMessage(out), "cookie")).toBe(
+      "theme=dark; SESSION=new",
+    );
+  });
+
+  it("without merge, the Cookie header is replaced wholesale", () => {
+    const out = applyTargets(
+      "GET /a HTTP/1.1\r\nHost: api.shop.test\r\nCookie: theme=dark; SESSION=old\r\n\r\n",
+      [{ location: "header", name: "Cookie", format: "SESSION={{T}}" }],
+      { T: "new" },
+    );
+    expect(getHeader(parseMessage(out), "cookie")).toBe("SESSION=new");
+  });
+});
+
+describe("referencedVars", () => {
+  it("lists the {{VAR}} names once, in order", () => {
+    expect(referencedVars("Bearer {{A}} and {{ B }} and {{A}}")).toEqual([
+      "A",
+      "B",
+    ]);
+    expect(referencedVars("no holes")).toEqual([]);
+  });
+});
+
+describe("upsertCookie", () => {
+  it("adds a cookie when none exists", () => {
+    expect(upsertCookie("", "SESSION=abc")).toBe("SESSION=abc");
+  });
+  it("replaces one cookie in place and keeps the rest", () => {
+    expect(upsertCookie("a=1; SESSION=old; b=2", "SESSION=new")).toBe(
+      "a=1; SESSION=new; b=2",
+    );
+  });
+  it("appends when the name is new", () => {
+    expect(upsertCookie("a=1", "SESSION=new")).toBe("a=1; SESSION=new");
+  });
+});
+
+describe("isCookieMerge", () => {
+  it("is true only for a Cookie header target with merge on", () => {
+    expect(
+      isCookieMerge({ location: "header", name: "Cookie", merge: true }),
+    ).toBe(true);
+    expect(
+      isCookieMerge({ location: "header", name: "cookie", merge: true }),
+    ).toBe(true);
+    expect(
+      isCookieMerge({ location: "header", name: "Authorization", merge: true }),
+    ).toBe(false);
+    expect(
+      isCookieMerge({ location: "header", name: "Cookie", merge: false }),
+    ).toBe(false);
+    expect(isCookieMerge({ location: "query", name: "Cookie", merge: true })).toBe(
+      false,
+    );
   });
 });

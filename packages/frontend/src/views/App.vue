@@ -7,12 +7,13 @@ import {
   type ExtractionRule,
   parseConfig,
   type Profile,
+  type ProfileRuntime,
   type ReplaceTarget,
   type SequenceStep,
   serializeConfig,
   type TestRunResult,
 } from "shared";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import Switch from "@/components/Switch.vue";
 import { useSDK } from "@/plugins/sdk";
@@ -27,6 +28,7 @@ const busy = ref(false);
 const detecting = ref(false);
 const result = ref<TestRunResult | undefined>(undefined);
 const fileInput = ref<HTMLInputElement | undefined>(undefined);
+const runtime = ref<Record<string, ProfileRuntime>>({});
 
 const methodOptions = [
   { id: "regex", label: "Regex" },
@@ -123,6 +125,58 @@ const onUnauthorized = computed<boolean>({
   },
 });
 
+const activeRuntime = computed<ProfileRuntime | undefined>(() =>
+  active.value ? runtime.value[active.value.id] : undefined,
+);
+
+/** A one-line summary of live injection for the active profile. */
+const liveStatus = computed<{ ok: boolean; text: string } | undefined>(() => {
+  const r = activeRuntime.value;
+  if (!r) return undefined;
+  const failing =
+    r.failedAt !== undefined &&
+    (r.obtainedAt === undefined || r.failedAt >= r.obtainedAt);
+  if (failing) {
+    return {
+      ok: false,
+      text: `last obtain failed — ${r.lastError ?? "unknown error"}`,
+    };
+  }
+  if (r.obtainedAt !== undefined) {
+    return {
+      ok: true,
+      text: `token obtained ${r.count} time${r.count === 1 ? "" : "s"} this session`,
+    };
+  }
+  return undefined;
+});
+
+/** Other profiles whose scope also matches a host of the active one. */
+const scopeOverlap = computed<string[]>(() => {
+  if (!active.value) return [];
+  const mine = new Set(
+    active.value.hosts
+      .map((h) => h.trim().toLowerCase())
+      .filter((h) => h !== ""),
+  );
+  const names: string[] = [];
+  for (const p of store.value) {
+    if (p.id === active.value.id) continue;
+    if (p.hosts.some((h) => mine.has(h.trim().toLowerCase())))
+      names.push(p.name);
+  }
+  return names;
+});
+
+let runtimeTimer: number | undefined;
+async function refreshRuntime(): Promise<void> {
+  try {
+    runtime.value = await sdk.backend.getRuntime();
+  } catch {
+    // Best-effort status line; ignore failures.
+  }
+}
+
 function plainConfig(): Config {
   return JSON.parse(JSON.stringify({ profiles: store.value })) as Config;
 }
@@ -151,6 +205,12 @@ onMounted(async () => {
   }
   store.value = loaded.profiles.map(normalize);
   activeId.value = store.value[0]?.id ?? "";
+  await refreshRuntime();
+  runtimeTimer = window.setInterval(() => void refreshRuntime(), 4000);
+});
+
+onUnmounted(() => {
+  if (runtimeTimer !== undefined) window.clearInterval(runtimeTimer);
 });
 
 async function save(): Promise<void> {
@@ -195,6 +255,7 @@ async function runTest(): Promise<void> {
   try {
     await persist();
     result.value = await sdk.backend.testRun(active.value.id, reveal.value);
+    await refreshRuntime();
   } catch (err) {
     sdk.window.showToast(`Test run failed: ${String(err)}`, {
       variant: "error",
@@ -380,7 +441,15 @@ async function onImportFile(event: Event): Promise<void> {
             class="mt-2 rounded border border-line-subtle bg-surface-subtle p-2 text-caption text-fg-muted"
           >
             Also map TokenSwap to these hosts in
-            <strong>Settings → Upstream Plugins</strong>, or it never runs.
+            <strong>Settings → Upstream Plugins</strong>, or it never runs. A
+            <code>*.example.com</code> entry matches every subdomain.
+          </p>
+          <p
+            v-if="scopeOverlap.length > 0"
+            class="mt-2 rounded border border-line-subtle p-2 text-caption text-fg-secondary"
+          >
+            ⚠ Also matched by {{ scopeOverlap.join(", ") }}. Live injection uses
+            the first profile in the list for a host, not the one selected here.
           </p>
         </section>
 
@@ -565,6 +634,20 @@ async function onImportFile(event: Event): Promise<void> {
                 class="w-3/5 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
               />
             </div>
+            <label
+              v-if="
+                t.location === 'header' && t.name.toLowerCase() === 'cookie'
+              "
+              class="mt-2 flex items-center gap-2 text-caption text-fg-muted"
+            >
+              <input
+                v-model="t.merge"
+                type="checkbox"
+                aria-label="Merge into the existing Cookie header"
+              />
+              Merge into the existing Cookie header (keep the request's other
+              cookies)
+            </label>
           </div>
         </section>
 
@@ -635,6 +718,19 @@ async function onImportFile(event: Event): Promise<void> {
         </div>
 
         <div class="min-h-0 flex-1 overflow-auto p-5">
+          <!-- Live injection status -->
+          <div
+            v-if="liveStatus"
+            class="mb-5 flex items-center gap-2 rounded border border-line-subtle px-3 py-2 text-caption"
+          >
+            <span
+              class="inline-block h-2 w-2 rounded-full"
+              :class="liveStatus.ok ? 'bg-fill-success' : 'bg-fill-danger'"
+            ></span>
+            <span class="font-bold">Live injection</span>
+            <span class="text-fg-muted">{{ liveStatus.text }}</span>
+          </div>
+
           <!-- Detected candidates -->
           <div
             v-if="candidates.length > 0"
@@ -697,6 +793,19 @@ async function onImportFile(event: Event): Promise<void> {
             >
               {{ result.message }}
             </p>
+
+            <ul
+              v-if="result.warnings.length > 0"
+              class="mb-4 rounded border border-line-subtle p-2"
+            >
+              <li
+                v-for="(w, i) in result.warnings"
+                :key="i"
+                class="text-caption text-fg-secondary"
+              >
+                ⚠ {{ w }}
+              </li>
+            </ul>
 
             <div
               v-if="result.variables.length > 0"

@@ -1,4 +1,5 @@
 import {
+  getHeader,
   type ParsedMessage,
   parseMessage,
   serializeMessage,
@@ -14,6 +15,53 @@ export function substituteVars(
   return text.replace(
     /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g,
     (_, name: string) => vars[name] ?? "",
+  );
+}
+
+/** The variable names a template references as `{{VAR}}`, in order, unique. */
+export function referencedVars(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)) {
+    const name = m[1] ?? "";
+    if (name !== "" && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * Upsert `pairs` (a Cookie-style `name=value` string, several allowed, joined
+ * by `;`) into an existing Cookie header value, keeping the other cookies and
+ * their order. Replaces a cookie of the same name in place.
+ */
+export function upsertCookie(existing: string, pairs: string): string {
+  const jar: Array<[string, string]> = [];
+  const put = (raw: string): void => {
+    for (const part of raw.split(";")) {
+      const seg = part.trim();
+      if (seg === "") continue;
+      const eq = seg.indexOf("=");
+      const key = eq === -1 ? seg : seg.slice(0, eq);
+      const val = eq === -1 ? "" : seg.slice(eq + 1);
+      const i = jar.findIndex(([k]) => k === key);
+      if (i === -1) jar.push([key, val]);
+      else jar[i] = [key, val];
+    }
+  };
+  put(existing);
+  put(pairs);
+  return jar.map(([k, v]) => `${k}=${v}`).join("; ");
+}
+
+/** Whether this target should merge into the Cookie header rather than replace. */
+export function isCookieMerge(target: {
+  location: string;
+  name: string;
+  merge?: boolean;
+}): boolean {
+  return (
+    target.merge === true &&
+    target.location === "header" &&
+    target.name.toLowerCase() === "cookie"
   );
 }
 
@@ -119,7 +167,15 @@ export function applyTargets(
   for (const target of targets) {
     const value = substituteVars(target.format, vars);
     if (target.location === "header") {
-      setHeader(m, target.name, value);
+      if (isCookieMerge(target)) {
+        setHeader(
+          m,
+          target.name,
+          upsertCookie(getHeader(m, target.name) ?? "", value),
+        );
+      } else {
+        setHeader(m, target.name, value);
+      }
     } else if (target.location === "query") {
       applyToPath(m, target.name, value);
     } else {

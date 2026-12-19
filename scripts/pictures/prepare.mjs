@@ -9,7 +9,7 @@
  *   caido-cli --listen 127.0.0.1:8060 --allow-guests --no-sync --no-open --data-path <empty dir>
  * then: CAIDO=http://127.0.0.1:8060 node prepare.mjs
  */
-import { installPlugin, routeHost, sendThroughProxy, useNewProject } from "./lib/caido.mjs";
+import { installPlugin, routeHost, sendThroughProxy, useNewProject } from "caido-pictures";
 import { DEMO } from "./demo-data.mjs";
 
 const ZIP = process.env.PLUGIN_ZIP ?? "/home/debian/tokenswap_plugin_package.zip";

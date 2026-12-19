@@ -9,8 +9,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { openCaido } from "./lib/caido.mjs";
-import { click, mark, move, recorder, unmark } from "./lib/record.mjs";
+import {
+  click,
+  mark,
+  move,
+  openCaido,
+  recorder,
+  unmark,
+} from "caido-pictures";
 
 const OUT = path.resolve(process.env.OUT ?? "out");
 fs.mkdirSync(OUT, { recursive: true });

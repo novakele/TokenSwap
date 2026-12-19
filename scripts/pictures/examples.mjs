@@ -11,8 +11,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { openCaido } from "./lib/caido.mjs";
-import { click, recorder } from "./lib/record.mjs";
+import { click, openCaido, recorder } from "caido-pictures";
 
 const OUT = path.resolve(process.env.OUT ?? "out");
 fs.mkdirSync(OUT, { recursive: true });
