@@ -5,6 +5,7 @@ import {
   extractToken,
   getHeader,
   getJsonPath,
+  headerSafe,
   isCookieMerge,
   parseMessage,
   parseResponse,
@@ -242,5 +243,23 @@ describe("isCookieMerge", () => {
     expect(isCookieMerge({ location: "query", name: "Cookie", merge: true })).toBe(
       false,
     );
+  });
+});
+
+describe("headerSafe and header injection", () => {
+  it("strips CR and LF from a value", () => {
+    expect(headerSafe("tok\r\nEvil: 1")).toBe("tokEvil: 1");
+    expect(headerSafe("plain")).toBe("plain");
+  });
+
+  it("applyTargets does not let a captured value split headers", () => {
+    const raw = "GET / HTTP/1.1\r\nHost: shop.test\r\n\r\n";
+    const out = applyTargets(
+      raw,
+      [{ location: "header", name: "Authorization", format: "Bearer {{T}}" }],
+      { T: "abc\r\nX-Injected: 1" },
+    );
+    expect(out).toContain("Authorization: Bearer abcX-Injected: 1");
+    expect(out).not.toMatch(/\r\nX-Injected: 1/);
   });
 });

@@ -52,6 +52,15 @@ export function upsertCookie(existing: string, pairs: string): string {
   return jar.map(([k, v]) => `${k}=${v}`).join("; ");
 }
 
+/**
+ * A header value with CR and LF removed, so a captured value that happens to
+ * contain a line break cannot split one header into several (header injection
+ * into the outgoing, authenticated request). Real tokens never contain them.
+ */
+export function headerSafe(value: string): string {
+  return value.replace(/[\r\n]/g, "");
+}
+
 /** Whether this target should merge into the Cookie header rather than replace. */
 export function isCookieMerge(target: {
   location: string;
@@ -171,10 +180,10 @@ export function applyTargets(
         setHeader(
           m,
           target.name,
-          upsertCookie(getHeader(m, target.name) ?? "", value),
+          headerSafe(upsertCookie(getHeader(m, target.name) ?? "", value)),
         );
       } else {
-        setHeader(m, target.name, value);
+        setHeader(m, target.name, headerSafe(value));
       }
     } else if (target.location === "query") {
       applyToPath(m, target.name, value);

@@ -99,6 +99,9 @@ export interface ProfileRuntime {
   obtainedAt?: number;
   /** When obtaining last failed (epoch ms). */
   failedAt?: number;
+  /** Consecutive failures (failed/empty login, or a token that keeps being
+   * rejected). Drives the backoff and the circuit breaker. */
+  failures?: number;
   /** The last failure message (never a token). */
   lastError?: string;
 }

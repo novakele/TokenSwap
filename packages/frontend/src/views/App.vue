@@ -5,6 +5,7 @@ import {
   type Config,
   type DetectedFlow,
   type ExtractionRule,
+  looksRiskyRegex,
   parseConfig,
   type Profile,
   type ProfileRuntime,
@@ -553,6 +554,13 @@ async function onImportFile(event: Event): Promise<void> {
               type="text"
               class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
             />
+            <p
+              v-if="r.method === 'regex' && looksRiskyRegex(r.pattern)"
+              class="mb-2 text-caption text-fg-danger"
+            >
+              This pattern nests quantifiers (e.g. <code>(a+)+</code>) and can
+              be very slow on some inputs. Consider a simpler, anchored pattern.
+            </p>
             <div
               v-if="r.method === 'regex'"
               class="mb-2 flex items-center justify-between"
@@ -697,6 +705,13 @@ async function onImportFile(event: Event): Promise<void> {
           </label>
           <p class="mt-1 text-caption text-fg-subtle">
             A regex for APIs that soft-fail with a 200 (e.g. GraphQL).
+          </p>
+          <p
+            v-if="looksRiskyRegex(active.refresh.invalidWhen ?? '')"
+            class="mt-1 text-caption text-fg-danger"
+          >
+            This pattern nests quantifiers (e.g. <code>(a+)+</code>) and can be
+            very slow on large responses. Consider a simpler, anchored pattern.
           </p>
         </section>
       </aside>

@@ -1,3 +1,4 @@
+import { compileRegex } from "./regex";
 import type { RefreshPolicy } from "./types";
 
 /** The parts of a response the refresh policy inspects to decide if the cached
@@ -31,11 +32,10 @@ export function shouldInvalidate(
     return true;
   }
   if (refresh.invalidWhen !== undefined && refresh.invalidWhen !== "") {
-    try {
-      if (new RegExp(refresh.invalidWhen).test(response.body)) return true;
-    } catch {
-      // An invalid user-entered regex is ignored, never thrown from the hook.
-    }
+    // compileRegex caches and never throws; an invalid pattern yields undefined
+    // and simply does not match.
+    const re = compileRegex(refresh.invalidWhen);
+    if (re !== undefined && re.test(response.body)) return true;
   }
   return false;
 }

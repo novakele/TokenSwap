@@ -14,6 +14,11 @@ export interface SendRequest {
 /** Sends a request and returns its response. Injected, so the engine is pure. */
 export type Send = (request: SendRequest) => Promise<SimpleResponse>;
 
+/** Longest captured value we keep. A value past this is almost always a
+ * mis-targeted rule that grabbed the whole body, so we drop it rather than
+ * cache megabytes and inject them into every request. */
+export const MAX_CAPTURED_LEN = 64 * 1024;
+
 /** Turn a raw response string into a response the rules can read. */
 export function responseFromRaw(raw: string): SimpleResponse {
   return parseResponse(raw);
@@ -44,7 +49,8 @@ export async function runSequence(
       const target = rule.step ?? lastStep;
       if (target !== index) continue;
       const value = extractToken(rule, response);
-      if (value !== undefined) vars[rule.name] = value;
+      if (value !== undefined && value.length <= MAX_CAPTURED_LEN)
+        vars[rule.name] = value;
     }
   }
   return vars;

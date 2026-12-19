@@ -6,6 +6,7 @@ import {
   type DetectedFlow,
   detectFlows,
   emptyConfig,
+  headerSafe,
   type HistoryExchange,
   hostMatches,
   isCookieMerge,
@@ -56,9 +57,33 @@ function stateOf(id: string): ProfileRuntime {
 /** Recent obtain times per profile (epoch ms), for the rate cap below. */
 const obtainTimes = new Map<string, number[]>();
 
-/** After a failed obtain, wait this long before trying again, to avoid a storm
- * when the credentials are wrong or the auth server is down. */
-const FAIL_COOLDOWN_MS = 10_000;
+/** The base backoff after one failure; it doubles per consecutive failure. */
+const BASE_COOLDOWN_MS = 10_000;
+
+/** The longest the backoff grows to between attempts. */
+const MAX_COOLDOWN_MS = 5 * 60_000;
+
+/** Circuit breaker: after this many consecutive failures, stop obtaining
+ * entirely (pass requests through un-injected) until the config is re-saved.
+ * This is the anti-lockout guard — a broken login cannot keep attempting and
+ * get the user's own account locked out; it stops after a few tries. */
+const MAX_CONSECUTIVE_FAILURES = 5;
+
+/** The backoff for `failures` consecutive failures: exponential, capped. */
+function cooldownFor(failures: number): number {
+  if (failures <= 0) return 0;
+  return Math.min(BASE_COOLDOWN_MS * 2 ** (failures - 1), MAX_COOLDOWN_MS);
+}
+
+/** Has the circuit breaker tripped at this failure count? */
+function brokeOff(failures: number): boolean {
+  return failures >= MAX_CONSECUTIVE_FAILURES;
+}
+
+/** The status message shown once the breaker has tripped. */
+function breakerMessage(failures: number): string {
+  return `stopped after ${String(failures)} failed logins to avoid locking the account; fix the login and Save to retry`;
+}
 
 /** The window the obtain-rate cap looks back over. */
 const OBTAIN_WINDOW_MS = 10_000;
@@ -181,11 +206,10 @@ async function obtain(
     const s = stateOf(profile.id);
     s.obtainedAt = now;
     s.count += 1;
-    s.failedAt = undefined;
-    s.lastError = undefined;
     // Rate cap: if this profile has obtained too many times in a short window,
     // the token is not sticking (bad credentials, or a rule that invalidates
-    // healthy responses). Back off so a scan can't drive a login per request.
+    // healthy responses). Treat it as a failure so the backoff/breaker apply,
+    // so a scan can't drive a login per request.
     const recent = (obtainTimes.get(profile.id) ?? []).filter(
       (t) => now - t < OBTAIN_WINDOW_MS,
     );
@@ -193,15 +217,24 @@ async function obtain(
     obtainTimes.set(profile.id, recent);
     if (recent.length >= MAX_OBTAINS_PER_WINDOW) {
       s.failedAt = now;
-      s.lastError =
-        "the token keeps being rejected right after it is obtained; check the login and the invalidWhen / 401 rule";
+      s.failures = (s.failures ?? 0) + 1;
+      s.lastError = brokeOff(s.failures)
+        ? breakerMessage(s.failures)
+        : "the token keeps being rejected right after it is obtained; check the login and the invalidWhen / 401 rule";
       obtainTimes.set(profile.id, []);
+    } else {
+      s.failedAt = undefined;
+      s.failures = 0;
+      s.lastError = undefined;
     }
     return vars;
   } catch (err) {
     const s = stateOf(profile.id);
     s.failedAt = Date.now();
-    s.lastError = String(err);
+    s.failures = (s.failures ?? 0) + 1;
+    s.lastError = brokeOff(s.failures)
+      ? breakerMessage(s.failures)
+      : String(err);
     throw err;
   } finally {
     inflight.delete(profile.id);
@@ -228,9 +261,17 @@ async function resolveVars(
     if (Date.now() - hit.at < ms) return hit.vars;
   }
   const s = runtime.get(profile.id);
+  const failures = s?.failures ?? 0;
+  // Circuit breaker: after too many consecutive failures, stop obtaining
+  // entirely until the config is re-saved. This is the anti-lockout guard — a
+  // broken login never keeps attempting and locking the user's own account.
+  if (failures >= MAX_CONSECUTIVE_FAILURES && !inflight.has(profile.id)) {
+    return undefined;
+  }
+  // Otherwise honour the exponential backoff since the last failure.
   if (
     s?.failedAt !== undefined &&
-    Date.now() - s.failedAt < FAIL_COOLDOWN_MS &&
+    Date.now() - s.failedAt < cooldownFor(failures) &&
     !inflight.has(profile.id)
   ) {
     return undefined;
@@ -264,6 +305,7 @@ function getRuntime(_sdk: SDK): Record<string, ProfileRuntime> {
       count: s.count,
       obtainedAt: s.obtainedAt,
       failedAt: s.failedAt,
+      failures: s.failures,
       lastError: s.lastError,
     };
   }
@@ -293,6 +335,7 @@ async function testRun(
     s.obtainedAt = Date.now();
     s.count += 1;
     s.failedAt = undefined;
+    s.failures = 0;
     s.lastError = undefined;
     const shown: Record<string, string> = {};
     const variables = Object.entries(vars).map(([name, value]) => {
@@ -327,7 +370,10 @@ async function testRun(
   } catch (err) {
     const s = stateOf(profile.id);
     s.failedAt = Date.now();
-    s.lastError = String(err);
+    s.failures = (s.failures ?? 0) + 1;
+    s.lastError = brokeOff(s.failures)
+      ? breakerMessage(s.failures)
+      : String(err);
     return {
       ok: false,
       message: `Could not obtain a token: ${String(err)}`,
@@ -391,39 +437,44 @@ export function init(sdk: SDK<API>) {
     const profile = profileForHost(request.getHost());
     if (!profile) return undefined;
 
-    let vars: Record<string, string> | undefined;
+    // Any failure here passes the request through unchanged rather than break
+    // it: a resolve error, or an injection throw on a malformed request.
     try {
-      vars = await resolveVars(sdk, profile);
+      const vars = await resolveVars(sdk, profile);
+      // No token right now (a login failed and is cooling down, or the breaker
+      // has tripped): pass the request through untouched rather than inject an
+      // empty value.
+      if (vars === undefined) return undefined;
+
+      const spec = request.toSpec();
+      for (const target of profile.replace) {
+        const value = substituteVars(target.format, vars);
+        if (target.location === "header") {
+          if (isCookieMerge(target)) {
+            const current = spec.getHeader(target.name)?.[0] ?? "";
+            spec.setHeader(
+              target.name,
+              headerSafe(upsertCookie(current, value)),
+            );
+          } else {
+            spec.setHeader(target.name, headerSafe(value));
+          }
+        } else if (target.location === "query") {
+          spec.setQuery(upsertQuery(spec.getQuery(), target.name, value));
+        } else {
+          const body = spec.getBody()?.toText() ?? "";
+          const next =
+            target.location === "form"
+              ? upsertForm(body, target.name, value)
+              : setJsonField(body, target.name, value);
+          spec.setBody(new Body(next));
+        }
+      }
+      return spec;
     } catch (err) {
       sdk.console.log(`TokenSwap: ${String(err)}`);
       return undefined;
     }
-    // No token right now (a recent login failed and is cooling down): pass the
-    // request through untouched rather than inject an empty value.
-    if (vars === undefined) return undefined;
-
-    const spec = request.toSpec();
-    for (const target of profile.replace) {
-      const value = substituteVars(target.format, vars);
-      if (target.location === "header") {
-        if (isCookieMerge(target)) {
-          const current = spec.getHeader(target.name)?.[0] ?? "";
-          spec.setHeader(target.name, upsertCookie(current, value));
-        } else {
-          spec.setHeader(target.name, value);
-        }
-      } else if (target.location === "query") {
-        spec.setQuery(upsertQuery(spec.getQuery(), target.name, value));
-      } else {
-        const body = spec.getBody()?.toText() ?? "";
-        const next =
-          target.location === "form"
-            ? upsertForm(body, target.name, value)
-            : setJsonField(body, target.name, value);
-        spec.setBody(new Body(next));
-      }
-    }
-    return spec;
   });
 
   // When a profile opts in, a response that signals the token is no longer

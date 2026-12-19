@@ -1,5 +1,6 @@
 import type { SimpleResponse } from "./http";
 import { getJsonPath } from "./jsonpath";
+import { compileRegex } from "./regex";
 import type { ExtractionRule } from "./types";
 
 function tryParseJson(text: string): unknown {
@@ -28,7 +29,11 @@ export function extractToken(
     case "regex": {
       const source =
         rule.from === "headers" ? response.rawHeaders : response.body;
-      const match = new RegExp(rule.pattern).exec(source);
+      // compileRegex never throws; an invalid pattern yields no match rather
+      // than failing the whole login sequence.
+      const re = compileRegex(rule.pattern);
+      if (re === undefined) return undefined;
+      const match = re.exec(source);
       if (!match) return undefined;
       return match[1] ?? match[0];
     }

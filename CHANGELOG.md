@@ -22,4 +22,9 @@ First version.
 - The body-match re-obtain only scans text responses and the first 64 KB, and the docs note how to keep the regex specific (GraphQL partial-success caveat).
 - **No re-login storm**: a token that is rejected again and again the instant it is obtained (wrong credentials, or an over-broad invalidWhen regex) backs off after a few tries instead of driving one login per request; a normal expiry of a token that worked for a while still re-obtains at once. A login request that hangs is given up on after 30 seconds and falls into the same backoff.
 - A `0`, negative, or cleared (NaN) refresh interval is clamped to at least a minute, so an interval profile cannot re-obtain a token on every request.
+- **Won't lock your account**: consecutive login failures back off exponentially (10s, 20s, 40s… capped at 5 minutes) and, after a few in a row, TokenSwap stops obtaining entirely until you fix the profile and Save — a broken login can't quietly rack up attempts and get your own account locked out. The failure count and reason show in the Live injection status.
+- Values injected into a header have CR/LF stripped, so a captured value can never split or inject extra headers into the outgoing request.
+- A captured value larger than 64 KB (almost always a mis-targeted rule that grabbed the whole body) is dropped rather than cached and injected.
+- A user regex (extract or invalidWhen) is compiled once and reused, and an invalid pattern is ignored instead of throwing; the editor warns when a pattern nests quantifiers (a `(a+)+`-style ReDoS shape) and could be slow.
+- Any unexpected error while injecting now passes the request through unchanged instead of disrupting it.
 - Runs on Caido's `onUpstream` hook; obtains tokens with `sdk.requests.send({ plugins: false })` so it never re-triggers itself.
