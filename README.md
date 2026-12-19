@@ -2,7 +2,7 @@
 
 Keep an authenticated session alive while you test, for [Caido](https://caido.io). TokenSwap runs a login (or refresh) sequence, captures the token from the response, and injects a fresh token into the requests you send — a port of Burp's **ATOR** (Authentication Token Obtain and Replace).
 
-> **Pre-release.** The first version is still in development; there is no published package yet. Build it from source (below).
+> **Early release.** TokenSwap is published as a signed release on [GitHub](https://github.com/novakele/TokenSwap/releases) — download the plugin package and install it (below), or build it from source. It is not in the Caido store yet.
 
 ![TokenSwap detecting a login from captured traffic and filling in a profile to review](images/detect.gif)
 
@@ -39,7 +39,7 @@ You can build this by hand, or let **[Detect from history](#detect-from-history)
 
 You need Caido.
 
-1. Build `dist/plugin_package.zip` (see [Build from source](#build-from-source)), or download it from a release once one is published. **Do not unzip it.**
+1. Download `plugin_package.zip` from the [latest release](https://github.com/novakele/TokenSwap/releases/latest) (each release is signed), or build it yourself (see [Build from source](#build-from-source)). **Do not unzip it.**
 2. In Caido, open **Plugins** in the left sidebar, click **Install Package**, and choose the zip.
 3. Open **TokenSwap** from the sidebar.
 
