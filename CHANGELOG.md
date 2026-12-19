@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.1.0]
+## [0.1.1]
 
-First version.
+First release.
 
 - **Login sequence**: an ordered list of requests, sent top to bottom to obtain a token. A later request can reuse a value captured by an earlier one with `{{VAR}}`.
 - **Extract**: pull a value from a response by **JSON path**, **regex** (capture group 1, else the whole match) or **header name**, from the body or the header block, and save it under a name such as `ACCESS_TOKEN`.

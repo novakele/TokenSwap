@@ -8,7 +8,7 @@ export default defineConfig({
   name: "TokenSwap",
   description:
     "Obtain and replace authentication tokens: run a login sequence, capture a token, and inject it into matching requests. A Caido port of ATOR.",
-  version: "0.1.0",
+  version: "0.1.1",
   author: {
     name: "novakele",
     email: "novakele@pm.me",
