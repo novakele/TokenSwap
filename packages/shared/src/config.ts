@@ -106,6 +106,22 @@ function coerceProfile(value: unknown, i: number): Profile {
   )
     refresh.minutes = Math.max(1, refreshRaw.minutes);
   if (refreshRaw.onUnauthorized === true) refresh.onUnauthorized = true;
+  if (refreshRaw.onAuthenticate === true) refresh.onAuthenticate = true;
+  if (Array.isArray(refreshRaw.statusCodes)) {
+    // Keep only sane, whole HTTP status codes; drop duplicates and junk.
+    const codes = [
+      ...new Set(
+        refreshRaw.statusCodes.filter(
+          (c): c is number =>
+            typeof c === "number" &&
+            Number.isInteger(c) &&
+            c >= 100 &&
+            c <= 599,
+        ),
+      ),
+    ];
+    if (codes.length > 0) refresh.statusCodes = codes;
+  }
   if (
     typeof refreshRaw.invalidWhen === "string" &&
     refreshRaw.invalidWhen !== ""

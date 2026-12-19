@@ -481,7 +481,15 @@ export function init(sdk: SDK<API>) {
       const { refresh } = profile;
       const hasBodyRule =
         refresh.invalidWhen !== undefined && refresh.invalidWhen !== "";
-      if (refresh.onUnauthorized !== true && !hasBodyRule) return;
+      const hasStatusRule =
+        Array.isArray(refresh.statusCodes) && refresh.statusCodes.length > 0;
+      if (
+        refresh.onUnauthorized !== true &&
+        refresh.onAuthenticate !== true &&
+        !hasStatusRule &&
+        !hasBodyRule
+      )
+        return;
       // Only decode the body when a body rule is set, skip obviously-binary
       // responses, and cap the scanned length — a body match is not free and the
       // regex is user-supplied.
@@ -489,7 +497,14 @@ export function init(sdk: SDK<API>) {
         hasBodyRule && likelyText(response)
           ? (response.getBody()?.toText() ?? "").slice(0, BODY_SCAN_LIMIT)
           : "";
-      if (shouldInvalidate(refresh, { code: response.getCode(), body })) {
+      const authenticate = response.getHeader("www-authenticate")?.[0] ?? "";
+      if (
+        shouldInvalidate(refresh, {
+          code: response.getCode(),
+          body,
+          authenticate,
+        })
+      ) {
         // The token looks no longer valid: drop it so the next request obtains a
         // fresh one. This is only the refresh feature — it makes no anti-lockout
         // decision, because this hook cannot tell whether the response was for a

@@ -48,13 +48,41 @@ describe("shouldInvalidate", () => {
     expect(shouldInvalidate(r, { code: 200, body: "anything (" })).toBe(false);
   });
 
-  it("matches either condition when both are set", () => {
+  it("drops on an extra status code in statusCodes", () => {
+    const r: RefreshPolicy = { ...base, statusCodes: [419, 440] };
+    expect(shouldInvalidate(r, { code: 419, body: "" })).toBe(true);
+    expect(shouldInvalidate(r, { code: 440, body: "" })).toBe(true);
+    expect(shouldInvalidate(r, { code: 200, body: "" })).toBe(false);
+    // 401 is NOT covered by statusCodes alone (that is onUnauthorized's job).
+    expect(shouldInvalidate(r, { code: 401, body: "" })).toBe(false);
+  });
+
+  it("drops on a WWW-Authenticate header only when onAuthenticate is set", () => {
+    const off: RefreshPolicy = { ...base };
+    const on: RefreshPolicy = { ...base, onAuthenticate: true };
+    const sig = { code: 200, body: "", authenticate: 'Bearer realm="api"' };
+    expect(shouldInvalidate(off, sig)).toBe(false);
+    expect(shouldInvalidate(on, sig)).toBe(true);
+    // No header present → no drop.
+    expect(shouldInvalidate(on, { code: 200, body: "" })).toBe(false);
+    expect(shouldInvalidate(on, { code: 200, body: "", authenticate: "" })).toBe(
+      false,
+    );
+  });
+
+  it("matches any condition when several are set", () => {
     const r: RefreshPolicy = {
       ...base,
       onUnauthorized: true,
+      statusCodes: [419],
+      onAuthenticate: true,
       invalidWhen: "token_expired",
     };
     expect(shouldInvalidate(r, { code: 401, body: "{}" })).toBe(true);
+    expect(shouldInvalidate(r, { code: 419, body: "{}" })).toBe(true);
+    expect(
+      shouldInvalidate(r, { code: 200, body: "{}", authenticate: "Bearer" }),
+    ).toBe(true);
     expect(
       shouldInvalidate(r, { code: 200, body: '{"err":"token_expired"}' }),
     ).toBe(true);

@@ -47,6 +47,12 @@ export interface RefreshPolicy {
   /** Also drop the cached token when the host answers 401/403, so the next
    * request obtains a fresh one. */
   onUnauthorized?: boolean;
+  /** Extra status codes (besides 401/403) that also mean the token is no longer
+   * valid, e.g. 419 or 440 for session-expired variants. */
+  statusCodes?: number[];
+  /** Also drop the cached token when the response carries a `WWW-Authenticate`
+   * header (RFC 7235) — the server is challenging for fresh credentials. */
+  onAuthenticate?: boolean;
   /** Also drop the cached token when the response body matches this regex, for
    * APIs that soft-fail with a 200 (e.g. GraphQL `"code":"UNAUTHENTICATED"`). */
   invalidWhen?: string;

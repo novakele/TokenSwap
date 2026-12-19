@@ -8,6 +8,8 @@ export interface ResponseSignal {
   code: number;
   /** Decoded response body (empty string when there is none). */
   body: string;
+  /** The `WWW-Authenticate` header value, if the response carried one. */
+  authenticate?: string;
 }
 
 /**
@@ -15,6 +17,8 @@ export interface ResponseSignal {
  * next request obtains a fresh one. Two independent conditions, either enough:
  *
  * - `onUnauthorized` — the host answered 401 or 403.
+ * - `statusCodes` — the status is in this extra list (e.g. 419/440).
+ * - `onAuthenticate` — the response carried a `WWW-Authenticate` header.
  * - `invalidWhen` — the response body matches this regex. Covers APIs that
  *   soft-fail with a 200 and an error in the body (GraphQL returns
  *   `{"errors":[{"extensions":{"code":"UNAUTHENTICATED"}}]}` with a 200).
@@ -28,6 +32,19 @@ export function shouldInvalidate(
   if (
     refresh.onUnauthorized === true &&
     (response.code === 401 || response.code === 403)
+  ) {
+    return true;
+  }
+  if (
+    Array.isArray(refresh.statusCodes) &&
+    refresh.statusCodes.includes(response.code)
+  ) {
+    return true;
+  }
+  if (
+    refresh.onAuthenticate === true &&
+    response.authenticate !== undefined &&
+    response.authenticate !== ""
   ) {
     return true;
   }

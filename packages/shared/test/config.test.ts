@@ -87,6 +87,31 @@ describe("config import/export", () => {
     expect(coerceConfig(make(NaN)).profiles[0]?.refresh.minutes).toBeUndefined();
   });
 
+  it("sanitises refresh statusCodes and keeps onAuthenticate", () => {
+    const make = (statusCodes: unknown, onAuthenticate?: unknown) => ({
+      profiles: [
+        {
+          id: "x",
+          name: "x",
+          hosts: ["h"],
+          sequence: [],
+          rules: [],
+          replace: [],
+          refresh: { mode: "missing", statusCodes, onAuthenticate },
+        },
+      ],
+    });
+    // Junk and out-of-range codes are dropped; duplicates removed.
+    const r = coerceConfig(make([419, 419, 700, "440", -1, 440.5], true))
+      .profiles[0]?.refresh;
+    expect(r?.statusCodes).toEqual([419]);
+    expect(r?.onAuthenticate).toBe(true);
+    // An all-junk list leaves statusCodes unset, and onAuthenticate defaults off.
+    const r2 = coerceConfig(make(["x", 99], false)).profiles[0]?.refresh;
+    expect(r2?.statusCodes).toBeUndefined();
+    expect(r2?.onAuthenticate).toBeUndefined();
+  });
+
   it("rejects a profile with a bad replacement location", () => {
     const bad = {
       profiles: [
