@@ -5,13 +5,18 @@ import {
   type Config,
   type DetectedFlow,
   type ExtractionRule,
+  extractToken,
+  type InjectionEvent,
   looksRiskyRegex,
+  MASK,
   parseConfig,
+  parseResponse,
   type Profile,
   type ProfileRuntime,
   type ReplaceTarget,
   type SequenceStep,
   serializeConfig,
+  shouldInvalidate,
   type TestRunResult,
 } from "shared";
 import { computed, onMounted, onUnmounted, ref } from "vue";
@@ -30,6 +35,8 @@ const detecting = ref(false);
 const result = ref<TestRunResult | undefined>(undefined);
 const fileInput = ref<HTMLInputElement | undefined>(undefined);
 const runtime = ref<Record<string, ProfileRuntime>>({});
+const injectionLog = ref<InjectionEvent[]>([]);
+const sampleResponse = ref("");
 
 const methodOptions = [
   { id: "regex", label: "Regex" },
@@ -126,6 +133,120 @@ const onUnauthorized = computed<boolean>({
   },
 });
 
+const onAuthenticate = computed<boolean>({
+  get: () => active.value?.refresh.onAuthenticate ?? false,
+  set: (v) => {
+    if (active.value) active.value.refresh.onAuthenticate = v;
+  },
+});
+
+const proactiveJwt = computed<boolean>({
+  get: () => active.value?.refresh.proactiveJwt ?? false,
+  set: (v) => {
+    if (active.value) active.value.refresh.proactiveJwt = v;
+  },
+});
+
+const statusCodesText = computed<string>({
+  get: () => active.value?.refresh.statusCodes?.join(", ") ?? "",
+  set: (text) => {
+    if (!active.value) return;
+    const codes = text
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 100 && n <= 599);
+    active.value.refresh.statusCodes =
+      codes.length > 0 ? [...new Set(codes)] : undefined;
+  },
+});
+
+const jwtSkew = computed<number>({
+  get: () => active.value?.refresh.jwtSkewSeconds ?? 30,
+  set: (v) => {
+    if (!active.value) return;
+    active.value.refresh.jwtSkewSeconds =
+      typeof v === "number" && Number.isFinite(v) && v >= 0
+        ? Math.floor(v)
+        : undefined;
+  },
+});
+
+/** Set or clear one side of the optional per-request filter. */
+function setMatch(key: "methods" | "paths", list: string[]): void {
+  if (!active.value) return;
+  const m = { ...(active.value.match ?? {}) };
+  if (list.length > 0) m[key] = [...new Set(list)];
+  else delete m[key];
+  active.value.match =
+    (m.methods?.length ?? 0) > 0 || (m.paths?.length ?? 0) > 0 ? m : undefined;
+}
+
+const methodsText = computed<string>({
+  get: () => active.value?.match?.methods?.join(", ") ?? "",
+  set: (text) =>
+    setMatch(
+      "methods",
+      text
+        .split(",")
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s !== ""),
+    ),
+});
+
+const pathsText = computed<string>({
+  get: () => active.value?.match?.paths?.join(", ") ?? "",
+  set: (text) =>
+    setMatch(
+      "paths",
+      text
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s !== ""),
+    ),
+});
+
+/** Dry-run the extraction rules (and invalidWhen) against a pasted sample
+ * response — entirely client-side, so it works without running the login. */
+const sampleResults = computed<
+  | {
+      status: number;
+      rows: { name: string; ok: boolean; shown: string }[];
+      invalid?: boolean;
+    }
+  | undefined
+>(() => {
+  if (!active.value || sampleResponse.value.trim() === "") return undefined;
+  let parsed;
+  try {
+    parsed = parseResponse(sampleResponse.value.replace(/\r?\n/g, "\r\n"));
+  } catch {
+    return undefined;
+  }
+  const rows = active.value.rules.map((r) => {
+    const val = extractToken(r, parsed);
+    const ok = val !== undefined && val !== "";
+    return {
+      name: r.name,
+      ok,
+      shown: ok ? (reveal.value ? (val ?? "") : MASK) : "(no match)",
+    };
+  });
+  const iw = active.value.refresh.invalidWhen;
+  const invalid =
+    iw !== undefined && iw !== ""
+      ? shouldInvalidate(active.value.refresh, {
+          code: parsed.status,
+          body: parsed.body,
+        })
+      : undefined;
+  return { status: parsed.status, rows, invalid };
+});
+
+/** The display name for a profile id in the activity log. */
+function profileName(id: string): string {
+  return store.value.find((p) => p.id === id)?.name ?? "(removed)";
+}
+
 const activeRuntime = computed<ProfileRuntime | undefined>(() =>
   active.value ? runtime.value[active.value.id] : undefined,
 );
@@ -173,6 +294,7 @@ let runtimeTimer: number | undefined;
 async function refreshRuntime(): Promise<void> {
   try {
     runtime.value = await sdk.backend.getRuntime();
+    injectionLog.value = await sdk.backend.getInjectionLog();
   } catch {
     // Best-effort status line; ignore failures.
   }
@@ -439,10 +561,19 @@ async function onImportFile(event: Event): Promise<void> {
             Scans the scope's history and proposes profiles for you to review.
           </p>
           <p
+            v-if="activeRuntime?.seen"
+            class="mt-2 flex items-center gap-2 rounded border border-line-subtle bg-surface-subtle p-2 text-caption text-fg-muted"
+          >
+            <span class="inline-block h-2 w-2 rounded-full bg-fill-success" />
+            Receiving traffic — the host is mapped and requests are flowing.
+          </p>
+          <p
+            v-else
             class="mt-2 rounded border border-line-subtle bg-surface-subtle p-2 text-caption text-fg-muted"
           >
-            Also map TokenSwap to these hosts in
-            <strong>Settings → Upstream Plugins</strong>, or it never runs. A
+            Not active yet. Map TokenSwap to these hosts in
+            <strong>Settings → Upstream Plugins</strong> (it can't map itself),
+            then send a request — this turns green. A
             <code>*.example.com</code> entry matches every subdomain.
           </p>
           <p
@@ -451,6 +582,41 @@ async function onImportFile(event: Event): Promise<void> {
           >
             ⚠ Also matched by {{ scopeOverlap.join(", ") }}. Live injection uses
             the first profile in the list for a host, not the one selected here.
+          </p>
+        </section>
+
+        <section class="mb-6">
+          <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
+            Scope filter
+            <span class="font-regular normal-case text-fg-subtle"
+              >(optional)</span
+            >
+          </h2>
+          <label for="ts-methods" class="mb-1 block text-caption text-fg-muted"
+            >Only these methods</label
+          >
+          <input
+            id="ts-methods"
+            v-model="methodsText"
+            type="text"
+            placeholder="any — e.g. GET, POST"
+            class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+          />
+          <label
+            for="ts-paths"
+            class="mb-1 mt-2 block text-caption text-fg-muted"
+            >Only paths starting with</label
+          >
+          <input
+            id="ts-paths"
+            v-model="pathsText"
+            type="text"
+            placeholder="any — e.g. /api/, /v2/"
+            class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+          />
+          <p class="mt-1 text-caption text-fg-subtle">
+            Narrows injection within the hosts above, so the token goes only
+            where it is needed. Leave blank to inject on every request.
           </p>
         </section>
 
@@ -693,6 +859,50 @@ async function onImportFile(event: Event): Promise<void> {
               :options="onOffOptions"
             />
           </div>
+          <label class="mb-2 block text-caption text-fg-muted">
+            Also re-obtain on status codes
+            <input
+              v-model="statusCodesText"
+              type="text"
+              placeholder="e.g. 419, 440"
+              aria-label="Re-obtain on status codes"
+              class="mt-1 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+            />
+          </label>
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-caption text-fg-muted"
+              >Re-obtain on WWW-Authenticate</span
+            >
+            <Switch
+              v-model="onAuthenticate"
+              label="Re-obtain on WWW-Authenticate"
+              :options="onOffOptions"
+            />
+          </div>
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-caption text-fg-muted"
+              >Refresh a JWT before it expires</span
+            >
+            <Switch
+              v-model="proactiveJwt"
+              label="Proactive JWT refresh"
+              :options="onOffOptions"
+            />
+          </div>
+          <div
+            v-if="proactiveJwt"
+            class="mb-2 flex items-center gap-2 text-caption text-fg-muted"
+          >
+            Re-obtain
+            <input
+              v-model.number="jwtSkew"
+              type="number"
+              min="0"
+              placeholder="30"
+              class="w-16 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+            />
+            seconds before the token's <code>exp</code>
+          </div>
           <label class="block text-caption text-fg-muted">
             Re-obtain when response body matches
             <input
@@ -736,7 +946,7 @@ async function onImportFile(event: Event): Promise<void> {
           <!-- Live injection status -->
           <div
             v-if="liveStatus"
-            class="mb-5 flex items-center gap-2 rounded border border-line-subtle px-3 py-2 text-caption"
+            class="mb-5 flex flex-wrap items-center gap-2 rounded border border-line-subtle px-3 py-2 text-caption"
           >
             <span
               class="inline-block h-2 w-2 rounded-full"
@@ -744,6 +954,43 @@ async function onImportFile(event: Event): Promise<void> {
             ></span>
             <span class="font-bold">Live injection</span>
             <span class="text-fg-muted">{{ liveStatus.text }}</span>
+            <span
+              v-if="(activeRuntime?.injectedCount ?? 0) > 0"
+              class="text-fg-muted"
+              >· injected into {{ activeRuntime?.injectedCount }} request{{
+                activeRuntime?.injectedCount === 1 ? "" : "s"
+              }}</span
+            >
+          </div>
+
+          <!-- Recent injections -->
+          <div
+            v-if="injectionLog.length > 0"
+            class="mb-5 rounded border border-line-subtle"
+          >
+            <div
+              class="border-b border-line-subtle px-3 py-2 text-caption font-bold"
+            >
+              Recent injections
+              <span class="font-regular text-fg-muted"
+                >— where a token was put in (values never shown)</span
+              >
+            </div>
+            <ul class="max-h-40 divide-y divide-line-subtle overflow-auto">
+              <li
+                v-for="(e, i) in injectionLog"
+                :key="i"
+                class="flex items-center gap-3 px-3 py-1.5 font-mono text-caption"
+              >
+                <span class="w-14 shrink-0 text-fg-secondary">{{
+                  e.method
+                }}</span>
+                <span class="flex-1 truncate text-fg-muted">{{ e.path }}</span>
+                <span class="shrink-0 text-fg-subtle">{{
+                  profileName(e.profileId)
+                }}</span>
+              </li>
+            </ul>
           </div>
 
           <!-- Detected candidates -->
@@ -797,6 +1044,57 @@ async function onImportFile(event: Event): Promise<void> {
             Run the sequence to see which value is captured and where it is
             injected.
           </p>
+
+          <!-- Dry-run against a pasted sample response -->
+          <details class="mb-5 rounded border border-line-subtle">
+            <summary
+              class="cursor-pointer px-3 py-2 text-caption font-bold text-fg-secondary"
+            >
+              Try rules against a sample response
+            </summary>
+            <div class="border-t border-line-subtle p-3">
+              <textarea
+                v-model="sampleResponse"
+                rows="6"
+                placeholder="Paste a raw HTTP response (status line, headers, body) to test your extraction rules and the invalidWhen regex — no login is sent."
+                class="w-full resize-y rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              ></textarea>
+              <div v-if="sampleResults" class="mt-2">
+                <ul class="rounded border border-line-subtle">
+                  <li
+                    v-for="row in sampleResults.rows"
+                    :key="row.name"
+                    class="flex items-center gap-3 border-b border-line-subtle px-3 py-1.5 last:border-b-0 font-mono text-caption"
+                  >
+                    <span
+                      class="inline-block h-2 w-2 shrink-0 rounded-full"
+                      :class="row.ok ? 'bg-fill-success' : 'bg-fill-danger'"
+                    />
+                    <span class="shrink-0">{{ row.name }}</span>
+                    <span class="flex-1 truncate text-fg-muted">{{
+                      row.shown
+                    }}</span>
+                  </li>
+                </ul>
+                <p
+                  v-if="sampleResults.invalid !== undefined"
+                  class="mt-2 text-caption"
+                  :class="
+                    sampleResults.invalid
+                      ? 'text-fg-secondary'
+                      : 'text-fg-muted'
+                  "
+                >
+                  Refresh rules (status {{ sampleResults.status }}):
+                  <template v-if="sampleResults.invalid"
+                    >would drop the token and re-obtain.</template
+                  >
+                  <template v-else>would keep the token.</template>
+                </p>
+              </div>
+            </div>
+          </details>
+
           <template v-if="result">
             <p
               class="mb-4 inline-block rounded px-3 py-1 text-caption"

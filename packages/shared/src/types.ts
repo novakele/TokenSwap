@@ -126,4 +126,19 @@ export interface ProfileRuntime {
   failures?: number;
   /** The last failure message (never a token). */
   lastError?: string;
+  /** True once a live request has matched this profile — a positive sign the
+   * host is mapped in Upstream Plugins and traffic is flowing. */
+  seen?: boolean;
+  /** How many live requests have had a token injected. */
+  injectedCount?: number;
+  /** When the last injection happened (epoch ms). */
+  lastInjectedAt?: number;
+}
+
+/** One recent live injection, for the activity log. Never carries a value. */
+export interface InjectionEvent {
+  profileId: string;
+  method: string;
+  path: string;
+  at: number;
 }

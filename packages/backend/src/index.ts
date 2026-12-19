@@ -13,6 +13,7 @@ import {
   headerSafe,
   type HistoryExchange,
   hostMatches,
+  type InjectionEvent,
   isCookieMerge,
   LOGIN_TIMEOUT_MS,
   MASK,
@@ -55,6 +56,29 @@ const cache = new Map<string, Cached>();
 
 /** In-flight logins, so concurrent requests share one token obtain. */
 const inflight = new Map<string, Promise<Record<string, string>>>();
+
+/** Live-traffic activity per profile, for the UI (never a secret). `seen` means
+ * at least one request matched the profile — a positive sign the host is mapped
+ * in Upstream Plugins and traffic is flowing. */
+interface Activity {
+  seen: boolean;
+  injectedCount: number;
+  lastInjectedAt?: number;
+}
+const activity = new Map<string, Activity>();
+function activityOf(id: string): Activity {
+  let a = activity.get(id);
+  if (!a) {
+    a = { seen: false, injectedCount: 0 };
+    activity.set(id, a);
+  }
+  return a;
+}
+
+/** The most recent injections, newest first, for the activity log. Capped, and
+ * it never stores a captured value — only where and when a token went in. */
+const INJECTION_LOG_MAX = 50;
+let injectionLog: InjectionEvent[] = [];
 
 /** Per-profile anti-lockout state. The decision logic is the pure, unit-tested
  * `guard` module in `shared`; the backend only drives it with login outcomes
@@ -265,6 +289,8 @@ function resetProfileState(id: string): void {
   cache.delete(id);
   inflight.delete(id);
   guards.delete(id);
+  activity.delete(id);
+  injectionLog = injectionLog.filter((e) => e.profileId !== id);
 }
 
 /** A canonical JSON string with object keys sorted at every depth, so two
@@ -306,16 +332,26 @@ function saveConfig(_sdk: SDK, next: Config): void {
 /** The live-injection state per profile id, for the UI status line. */
 function getRuntime(_sdk: SDK): Record<string, ProfileRuntime> {
   const out: Record<string, ProfileRuntime> = {};
-  for (const [id, g] of guards) {
+  for (const id of new Set([...guards.keys(), ...activity.keys()])) {
+    const g = guards.get(id);
+    const a = activity.get(id);
     out[id] = {
-      count: g.count,
-      obtainedAt: g.obtainedAt,
-      failedAt: g.failedAt,
-      failures: g.failures,
-      lastError: g.lastError,
+      count: g?.count ?? 0,
+      obtainedAt: g?.obtainedAt,
+      failedAt: g?.failedAt,
+      failures: g?.failures,
+      lastError: g?.lastError,
+      seen: a?.seen,
+      injectedCount: a?.injectedCount,
+      lastInjectedAt: a?.lastInjectedAt,
     };
   }
   return out;
+}
+
+/** The recent live injections, newest first (for the activity log). */
+function getInjectionLog(_sdk: SDK): InjectionEvent[] {
+  return injectionLog.slice();
 }
 
 /** Run one profile's sequence now and report what was captured, redacted. */
@@ -430,6 +466,7 @@ export type API = DefineAPI<{
   getConfig: typeof getConfig;
   saveConfig: typeof saveConfig;
   getRuntime: typeof getRuntime;
+  getInjectionLog: typeof getInjectionLog;
   testRun: typeof testRun;
   scanHistory: typeof scanHistory;
 }>;
@@ -440,6 +477,7 @@ export function init(sdk: SDK<API>) {
   sdk.api.register("getConfig", getConfig);
   sdk.api.register("saveConfig", saveConfig);
   sdk.api.register("getRuntime", getRuntime);
+  sdk.api.register("getInjectionLog", getInjectionLog);
   sdk.api.register("testRun", testRun);
   sdk.api.register("scanHistory", scanHistory);
 
@@ -458,6 +496,8 @@ export function init(sdk: SDK<API>) {
         spec.getPath(),
       );
       if (!profile) return undefined;
+      // A request matched: the host is mapped and traffic is flowing.
+      activityOf(profile.id).seen = true;
 
       const vars = await resolveVars(sdk, profile);
       // No token right now (a login failed and is cooling down, or the breaker
@@ -488,6 +528,18 @@ export function init(sdk: SDK<API>) {
           spec.setBody(new Body(next));
         }
       }
+      // Record the injection for the activity log (where/when, never a value).
+      const a = activityOf(profile.id);
+      a.injectedCount += 1;
+      a.lastInjectedAt = Date.now();
+      injectionLog.unshift({
+        profileId: profile.id,
+        method: spec.getMethod(),
+        path: spec.getPath(),
+        at: a.lastInjectedAt,
+      });
+      if (injectionLog.length > INJECTION_LOG_MAX)
+        injectionLog.length = INJECTION_LOG_MAX;
       return spec;
     } catch (err) {
       // Never echo the raw error: it can embed the request or a captured token.
