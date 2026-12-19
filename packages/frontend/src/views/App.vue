@@ -4,6 +4,7 @@ import {
   buildTokenRequest,
   coerceConfig,
   type Config,
+  decodeToken,
   defaultGrant,
   type DetectedFlow,
   type ExtractionRule,
@@ -616,6 +617,28 @@ async function runMatrix(): Promise<void> {
   } finally {
     matrixBusy.value = false;
   }
+}
+// Token inspector (shown only when a captured value is revealed): decode a
+// captured value beyond JWT and read its expiry, using the pure shared decoder.
+function decodedTypeLabel(value: string): string {
+  return decodeToken(value).label;
+}
+function decodedExpiry(value: string): string {
+  const exp = decodeToken(value).expMs;
+  if (exp === undefined) return "";
+  const when = new Date(exp)
+    .toISOString()
+    .replace("T", " ")
+    .replace(/\..+/, "");
+  const mins = Math.round((exp - Date.now()) / 60000);
+  if (exp <= Date.now()) return `${when} UTC (expired)`;
+  if (mins < 120) return `${when} UTC (in ${String(mins)} min)`;
+  return `${when} UTC`;
+}
+function decodedBody(value: string): string {
+  const d = decodeToken(value);
+  if (d.claims !== undefined) return JSON.stringify(d.claims, null, 2);
+  return d.kind === "plain" ? "" : (d.text ?? "");
 }
 function matrixVerdictClass(v: string): string {
   if (v === "same") return "font-bold text-fg-danger";
@@ -1712,13 +1735,34 @@ async function onImportFile(event: Event): Promise<void> {
                 <li
                   v-for="v in result.variables"
                   :key="v.name"
-                  class="flex items-center gap-3 px-3 py-2"
+                  class="px-3 py-2"
                 >
-                  <span class="font-mono text-caption">{{ v.name }}</span>
-                  <span
-                    class="flex-1 truncate font-mono text-caption text-fg-muted"
-                    >{{ v.value ?? v.masked }}</span
+                  <div class="flex items-center gap-3">
+                    <span class="font-mono text-caption">{{ v.name }}</span>
+                    <span
+                      class="flex-1 truncate font-mono text-caption text-fg-muted"
+                      >{{ v.value ?? v.masked }}</span
+                    >
+                    <span
+                      v-if="v.value"
+                      class="shrink-0 text-caption text-fg-subtle"
+                      >{{ decodedTypeLabel(v.value) }}</span
+                    >
+                  </div>
+                  <div
+                    v-if="v.value && decodedExpiry(v.value)"
+                    class="mt-1 text-caption text-fg-secondary"
                   >
+                    expires {{ decodedExpiry(v.value) }}
+                  </div>
+                  <details v-if="v.value && decodedBody(v.value)" class="mt-1">
+                    <summary class="cursor-pointer text-caption text-fg-muted">
+                      Decoded
+                    </summary>
+                    <pre
+                      class="m-0 mt-1 whitespace-pre-wrap break-words rounded bg-surface-subtle p-2 font-mono text-caption text-fg-muted"
+                      >{{ decodedBody(v.value) }}</pre>
+                  </details>
                 </li>
               </ul>
             </div>

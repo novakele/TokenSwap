@@ -11,7 +11,7 @@ import {
   type DetectedFlow,
   detectFlows,
   type DiscoveryResult,
-  earliestJwtExpMs,
+  earliestExpMs,
   emptyConfig,
   evaluateHealth,
   extractToken,
@@ -345,7 +345,7 @@ async function obtain(sdk: SDK, profile: Profile): Promise<SequenceResult> {
       vars: result.vars,
       jar: result.jar,
       at: now,
-      exp: earliestJwtExpMs(result.vars),
+      exp: earliestExpMs(result.vars),
     });
     // The pure guard resets the failed-login count (a successful login proves
     // the credentials are valid) and counts the login toward the obtain ceiling,

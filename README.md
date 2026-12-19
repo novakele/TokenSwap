@@ -115,7 +115,7 @@ Under **Refresh**, choose when TokenSwap obtains a fresh token:
 - **Also re-obtain on status codes** — a list of extra codes that mean the same thing for your target, e.g. `419, 440` for session-expired variants.
 - **Re-obtain on `WWW-Authenticate`** — drop the token whenever a response carries that header (the server is challenging for fresh credentials).
 - **Re-obtain when the response body matches** — a regex for APIs that soft-fail with a `200` and put the error in the body. GraphQL is the common case: an expired token comes back as `200 OK` with `"code":"UNAUTHENTICATED"` in the JSON, which the status check above would miss. Set this to e.g. `UNAUTHENTICATED` and TokenSwap drops the cached token on a match.
-- **Refresh a JWT before it expires** — for a JWT, TokenSwap reads the token's own `exp` and re-obtains a configurable number of seconds (default 30) before it expires, instead of waiting for a failure. This is the one proactive option besides the interval. (A JWT that lives less than a minute or two is better left to the reactive 401 rule: refreshing faster than the safety ceiling allows would stop the profile.)
+- **Refresh before it expires** — TokenSwap reads the token's own expiry — a JWT `exp`, a SAML `NotOnOrAfter`, or an `exp` / `expires_at` inside the token — and re-obtains a configurable number of seconds (default 30) before it expires, instead of waiting for a failure. This is the one proactive option besides the interval. (A JWT that lives less than a minute or two is better left to the reactive 401 rule: refreshing faster than the safety ceiling allows would stop the profile.)
 
 The reactive options (everything but the interval and the JWT one) let the response that reveals the stale token fail once, and the *next* request obtains a fresh one. The interval fires lazily — on the first request after the interval has elapsed, not on a background clock.
 
@@ -229,7 +229,7 @@ Use **Export** to download all your profiles as a JSON file, and **Import** to l
 
 ## Test run
 
-**Run** sends the login sequence once and shows which value was captured and the request it would inject into — so you can confirm the rule before relying on it. Secrets are hidden by default; switch **Show tokens** to reveal them.
+**Run** sends the login sequence once and shows which value was captured and the request it would inject into — so you can confirm the rule before relying on it. Secrets are hidden by default; switch **Show tokens** to reveal them. A revealed value is also **decoded** — TokenSwap labels it (JWT, Base64URL, Base64, Hex, URL-encoded or plain), shows its expiry, and expands to the decoded claims or text — so you can see what you captured without reaching for another tool.
 
 ![A test run: the captured token stays masked and is shown injected into a sample request](images/testrun.gif)
 
