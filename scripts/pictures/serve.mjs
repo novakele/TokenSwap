@@ -45,6 +45,21 @@ const server = http.createServer((req, res) => {
         return json(res, ok ? 200 : 401, ok ? { orders: [{ id: 1012, total: 42.5 }] } : { error: "unauthorized" });
       }
     }
+    // OAuth2 / OIDC provider (Keycloak shape): a discovery document and a token
+    // endpoint, so the "Discover (OIDC)" button has something real to read.
+    if (host === "sso.shop.test") {
+      if (req.method === "GET" && url.startsWith("/.well-known/openid-configuration"))
+        return json(res, 200, {
+          issuer: "http://sso.shop.test",
+          token_endpoint: "http://sso.shop.test/token",
+          authorization_endpoint: "http://sso.shop.test/authorize",
+          userinfo_endpoint: "http://sso.shop.test/userinfo",
+          jwks_uri: "http://sso.shop.test/jwks",
+          grant_types_supported: ["password", "client_credentials", "authorization_code"],
+        });
+      if (req.method === "POST" && url === "/token")
+        return json(res, 200, { access_token: DEMO.accessToken, token_type: "Bearer", expires_in: 3600 });
+    }
     // Web app (DVWA shape): a session cookie plus a CSRF field.
     if (host === "shop.test") {
       if (req.method === "GET" && url === "/login") {

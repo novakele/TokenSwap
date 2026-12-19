@@ -30,6 +30,7 @@ try {
 
 await routeHost("api.shop.test", "127.0.0.1");
 await routeHost("shop.test", "127.0.0.1");
+await routeHost("sso.shop.test", "127.0.0.1");
 console.log("dns rewrites set");
 
 // A Caido scope, so the Scope section's "Hosts from" dropdown (reuse a Caido

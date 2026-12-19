@@ -4,7 +4,7 @@
  *
  *   CAIDO=http://127.0.0.1:8060 OUT=./out xvfb-run -a node pictures.mjs [names...]
  *
- * Name one or more of: detect, profile, testrun. With no names, takes all.
+ * Name one or more of: detect, discover, profile, testrun. With no names, all.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -67,6 +67,38 @@ if (wanted("detect")) {
   }
 }
 
+if (wanted("discover")) {
+  try {
+    const rec = recorder(page, path.join(OUT, "discover.gif"));
+    await rec.start();
+    await rec.caption("1 · Paste your OAuth2 / OIDC issuer URL");
+    const url = page.getByLabel("OIDC issuer or discovery URL");
+    await url.scrollIntoViewIfNeeded();
+    await click(page, url);
+    await url.fill("");
+    await url.pressSequentially("http://sso.shop.test", { delay: 45 });
+    await page.waitForTimeout(500);
+    await rec.caption("2 · Discover reads the server's .well-known metadata");
+    const stepName = page.locator('input[aria-label="Step name"]');
+    const before = await stepName.count();
+    await click(page, page.getByRole("button", { name: "Discover (OIDC)" }));
+    for (let i = 0; i < 40; i++) {
+      if ((await stepName.count()) > before) break;
+      await page.waitForTimeout(250);
+    }
+    await page.waitForTimeout(600);
+    await rec.caption("3 · A token-endpoint login step is built for you");
+    await stepName.last().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await rec.caption("Fill the credentials, add an Extract rule, and Save");
+    await page.waitForTimeout(1100);
+    await rec.caption("");
+    await rec.stop({ width: 1000 });
+  } catch (e) {
+    console.log("discover.gif FAILED:", e.message);
+  }
+}
+
 if (wanted("profile")) {
   try {
     // Start from a single empty profile regardless of any state the frontend
@@ -101,9 +133,10 @@ if (wanted("profile")) {
       console.log("profile cleanup skipped:", e.message);
     }
     // Taller than before: the form now also carries the "Hosts from" scope
-    // dropdown, the optional Scope filter, the Browser-login (SAML/SSO) section
-    // and the extra Refresh options, so the whole anatomy still fits one frame.
-    await page.setViewportSize({ width: 1440, height: 2120 });
+    // dropdown, the optional Scope filter, the Discover (OIDC) row in the login
+    // sequence, the Browser-login (SAML/SSO) section and the extra Refresh
+    // options, so the whole anatomy still fits one frame.
+    await page.setViewportSize({ width: 1440, height: 2240 });
     await page.evaluate(() => {
       const a = document.querySelector("aside");
       if (a) a.scrollTop = 0;

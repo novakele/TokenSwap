@@ -12,14 +12,15 @@ the plugin build.
 ## Files
 
 - `serve.mjs` — a canned upstream on `127.0.0.1:80` answering the demo auth
-  flows (JWT bearer, session cookie + CSRF) with made-up data. Needs privilege
-  to bind port 80, which keeps the recorded hosts free of a `:port` suffix.
+  flows (JWT bearer, session cookie + CSRF, and an OAuth2/OIDC discovery document
+  + token endpoint on `sso.shop.test`) with made-up data. Needs privilege to bind
+  port 80, which keeps the recorded hosts free of a `:port` suffix.
 - `demo-data.mjs` — the made-up tokens and credentials the demo uses.
 - `prepare.mjs` — seeds a fresh guest Caido: a temporary project, installs the
   built plugin, adds DNS rewrites so the made-up hosts reach `serve.mjs`, and
   sends the demo flows through the proxy so they land in HTTP history.
 - `pictures.mjs` — drives the TokenSwap UI with Chromium and writes the
-  Detect / profile / Test-run GIFs and stills into `out/`.
+  Detect / Discover (OIDC) / profile / Test-run GIFs and stills into `out/`.
 - `examples.mjs` — records a build-it-by-hand GIF per auth type (JWT, session
   cookie, CSRF) against the live DVA lab (`DVA_HOST`, default
   `dva-docker.incus`); its Test runs hit the real apps, so they must be up.
@@ -42,7 +43,7 @@ sudo node serve.mjs &
 CAIDO=http://127.0.0.1:8060 PLUGIN_ZIP=../../dist/plugin_package.zip node prepare.mjs
 
 # 4. record — xvfb-run on a headless host; name steps to take only some
-CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node pictures.mjs   # detect profile testrun
+CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node pictures.mjs   # detect discover profile testrun
 
 # 4b. the per-auth-type walkthroughs (these hit the real DVA lab)
 CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node examples.mjs   # jwt cookie csrf

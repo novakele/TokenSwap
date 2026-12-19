@@ -170,9 +170,11 @@ The login form carries a one-time CSRF token, and the server ties it to a sessio
 
 ### OAuth2, OpenID Connect, and refresh tokens
 
-These are bearer tokens with a little more shape. Each is a variation on the JWT example above — no separate GIF, but Detect handles all three.
+These are bearer tokens with a little more shape. Each is a variation on the JWT example above — Detect handles all three, and for the token endpoint itself there is a one-click shortcut.
 
 **Shortcut — discover the endpoint.** If the server publishes an OpenID Connect / OAuth2 discovery document, you do not have to find the token endpoint by hand. In the **Login sequence** section, paste the issuer or `.well-known` URL (e.g. `https://sso.shop.test/realm`) and press **Discover (OIDC)**. TokenSwap reads the `token_endpoint` and adds a login step pointed at it — a form POST with the host, port, TLS and a `password` or `client_credentials` grant filled in, and placeholder credentials for you to replace. (The `authorization_code` grant needs a browser redirect; use [SAML / SSO](#saml--sso-a-browser-login-tokenswap-drives-for-you) for that.) Then add the `$.access_token` extract and the Replace rule as below.
+
+![Discovering an OAuth2/OIDC token endpoint from an issuer URL and building the login step](images/discover.gif)
 
 - **OAuth2** — a `/token` response carries an `access_token` you send as `Authorization: Bearer …`. Identical to the [JWT bearer](#bearer-token-jwt-in-a-json-response) case: **Automatically**, Detect proposes it from the `access_token`'s reuse; **by hand**, JSON path `$.access_token` → `ACCESS_TOKEN`, header `Authorization` = `Bearer {{ACCESS_TOKEN}}`.
 - **OpenID Connect** — the `/token` response carries both an `access_token` and an `id_token`. **Automatically**, Detect groups the two values from the one response into a single profile. **By hand**, add a JSON-path extract for each (`$.access_token`, `$.id_token`) and a Replace wherever each is used.
