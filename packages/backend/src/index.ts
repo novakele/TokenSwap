@@ -57,6 +57,16 @@ function stateOf(id: string): ProfileRuntime {
 /** Recent obtain times per profile (epoch ms), for the rate cap below. */
 const obtainTimes = new Map<string, number[]>();
 
+/** Clear a profile's failure state: a token is working (reused from cache after
+ * surviving, or a login just succeeded cleanly). Resets the backoff/breaker. */
+function markWorking(id: string): void {
+  const r = runtime.get(id);
+  if (r === undefined) return;
+  r.failures = 0;
+  r.failedAt = undefined;
+  r.lastError = undefined;
+}
+
 /** The base backoff after one failure; it doubles per consecutive failure. */
 const BASE_COOLDOWN_MS = 10_000;
 
@@ -66,8 +76,16 @@ const MAX_COOLDOWN_MS = 5 * 60_000;
 /** Circuit breaker: after this many consecutive failures, stop obtaining
  * entirely (pass requests through un-injected) until the config is re-saved.
  * This is the anti-lockout guard — a broken login cannot keep attempting and
- * get the user's own account locked out; it stops after a few tries. */
-const MAX_CONSECUTIVE_FAILURES = 5;
+ * get the user's own account locked out. Kept below common lockout thresholds
+ * (often 5); healthy operation resets the count (see `markWorking`), so only a
+ * genuinely broken login reaches it. */
+const MAX_CONSECUTIVE_FAILURES = 3;
+
+/** A cached token reused after surviving at least this long (never invalidated)
+ * is proof the login works, so the failure count is cleared. Short enough that
+ * a normal token qualifies, long enough that a storm's momentary cache never
+ * does (it is invalidated within milliseconds). */
+const HEALTHY_TOKEN_AGE_MS = 5_000;
 
 /** The backoff for `failures` consecutive failures: exponential, capped. */
 function cooldownFor(failures: number): number {
@@ -83,6 +101,16 @@ function brokeOff(failures: number): boolean {
 /** The status message shown once the breaker has tripped. */
 function breakerMessage(failures: number): string {
   return `stopped after ${String(failures)} failed logins to avoid locking the account; fix the login and Save to retry`;
+}
+
+/** A fixed, non-sensitive message for a login error. Never echoes the raw error
+ * text, which can embed the login request (credentials) or response (token). */
+function safeError(err: unknown): string {
+  const m = err instanceof Error ? err.message : String(err);
+  if (m.includes("captured no value"))
+    return "the login ran but captured no token";
+  if (m.includes("timed out")) return "the login request timed out";
+  return "the login request failed";
 }
 
 /** The window the obtain-rate cap looks back over. */
@@ -153,9 +181,10 @@ function capturedEnough(
   const names = new Set<string>();
   for (const t of profile.replace)
     for (const n of referencedVars(t.format)) names.add(n);
-  if (names.size === 0) return true;
-  for (const n of names) if ((vars[n] ?? "") !== "") return true;
-  return false;
+  // Require every referenced variable, not just one: a partial capture would
+  // inject an empty value, get rejected, and feed the re-obtain loop.
+  for (const n of names) if ((vars[n] ?? "") === "") return false;
+  return true;
 }
 
 const MASK = "\u2022".repeat(8);
@@ -223,9 +252,13 @@ async function obtain(
         : "the token keeps being rejected right after it is obtained; check the login and the invalidWhen / 401 rule";
       obtainTimes.set(profile.id, []);
     } else {
+      // A fresh token is cached, but obtaining one is NOT proof it works, so do
+      // not reset `failures` here — otherwise a token that is obtained then
+      // immediately rejected over and over would never reach the breaker. The
+      // count is cleared only when a token is actually reused from cache having
+      // survived (see `markWorking` in resolveVars). Just clear the cooldown so
+      // this new token gets used.
       s.failedAt = undefined;
-      s.failures = 0;
-      s.lastError = undefined;
     }
     return vars;
   } catch (err) {
@@ -234,7 +267,7 @@ async function obtain(
     s.failures = (s.failures ?? 0) + 1;
     s.lastError = brokeOff(s.failures)
       ? breakerMessage(s.failures)
-      : String(err);
+      : safeError(err);
     throw err;
   } finally {
     inflight.delete(profile.id);
@@ -250,6 +283,11 @@ async function resolveVars(
 ): Promise<Record<string, string> | undefined> {
   const hit = cache.get(profile.id);
   if (hit) {
+    // Reusing a token that has survived (never invalidated) for a real span is
+    // the proof-of-working signal that clears the failure count. A storm's
+    // cache is invalidated within milliseconds, so it never reaches this age
+    // and never resets the breaker.
+    if (Date.now() - hit.at >= HEALTHY_TOKEN_AGE_MS) markWorking(profile.id);
     if (profile.refresh.mode === "missing") return hit.vars;
     // Guard against a 0, negative, or NaN interval (a cleared field), which
     // would make the cache never look fresh and re-obtain on every request.
@@ -289,12 +327,35 @@ function getConfig(_sdk: SDK): Config {
   return config;
 }
 
+/** Forget everything tracked for one profile (cache, runtime, backoff/breaker,
+ * in-flight login, rate-cap history). */
+function resetProfileState(id: string): void {
+  cache.delete(id);
+  runtime.delete(id);
+  inflight.delete(id);
+  obtainTimes.delete(id);
+}
+
 function saveConfig(_sdk: SDK, next: Config): void {
+  // Reset per-profile runtime only where the profile's definition actually
+  // changed (or was removed). The frontend re-pushes the whole config on every
+  // page mount and before every Test run; clearing everything each time would
+  // re-arm a tripped circuit breaker just by viewing the page, defeating the
+  // anti-lockout guard. A no-op save now changes nothing.
+  const prev = new Map(config.profiles.map((p) => [p.id, JSON.stringify(p)]));
+  const nextIds = new Set(next.profiles.map((p) => p.id));
+  for (const p of next.profiles) {
+    if (prev.get(p.id) !== JSON.stringify(p)) resetProfileState(p.id);
+  }
+  for (const id of new Set([
+    ...cache.keys(),
+    ...runtime.keys(),
+    ...obtainTimes.keys(),
+    ...inflight.keys(),
+  ])) {
+    if (!nextIds.has(id)) resetProfileState(id);
+  }
   config = next;
-  cache.clear();
-  runtime.clear();
-  inflight.clear();
-  obtainTimes.clear();
 }
 
 /** The live-injection state per profile id, for the UI status line. */
@@ -334,9 +395,10 @@ async function testRun(
     const s = stateOf(profile.id);
     s.obtainedAt = Date.now();
     s.count += 1;
-    s.failedAt = undefined;
-    s.failures = 0;
-    s.lastError = undefined;
+    // A manual Test run reports what it captured; it must NOT clear a tripped
+    // breaker or the failure count (that recovery happens by fixing the profile
+    // and Saving). Otherwise one successful test would silently re-enable a
+    // login that keeps getting rejected in live traffic.
     const shown: Record<string, string> = {};
     const variables = Object.entries(vars).map(([name, value]) => {
       shown[name] = reveal ? value : MASK;
@@ -373,10 +435,10 @@ async function testRun(
     s.failures = (s.failures ?? 0) + 1;
     s.lastError = brokeOff(s.failures)
       ? breakerMessage(s.failures)
-      : String(err);
+      : safeError(err);
     return {
       ok: false,
-      message: `Could not obtain a token: ${String(err)}`,
+      message: `Could not obtain a token: ${safeError(err)}`,
       variables: [],
       preview: "",
       warnings: [],
@@ -472,7 +534,8 @@ export function init(sdk: SDK<API>) {
       }
       return spec;
     } catch (err) {
-      sdk.console.log(`TokenSwap: ${String(err)}`);
+      // Never echo the raw error: it can embed the request or a captured token.
+      sdk.console.log(`TokenSwap: injection skipped (${safeError(err)})`);
       return undefined;
     }
   });
@@ -496,8 +559,24 @@ export function init(sdk: SDK<API>) {
         ? (response.getBody()?.toText() ?? "").slice(0, BODY_SCAN_LIMIT)
         : "";
     if (shouldInvalidate(refresh, { code: response.getCode(), body })) {
-      // Drop the token; the next request obtains a fresh one. If that keeps
-      // happening the obtain-rate cap (see `obtain`) backs the profile off.
+      // If the token being dropped was obtained only moments ago, it is not
+      // sticking — a genuinely broken token, or an on-401 / invalidWhen rule
+      // matching healthy responses. Count it toward the breaker so the profile
+      // backs off and eventually stops, instead of re-obtaining on every
+      // request forever (which the obtain-rate cap only catches in a fast
+      // burst, not at ordinary traffic speed). A token that survived longer
+      // (a normal expiry) is not a strike.
+      const hit = cache.get(profile.id);
+      if (hit !== undefined && Date.now() - hit.at < HEALTHY_TOKEN_AGE_MS) {
+        const s = stateOf(profile.id);
+        s.failedAt = Date.now();
+        s.failures = (s.failures ?? 0) + 1;
+        s.lastError = brokeOff(s.failures)
+          ? breakerMessage(s.failures)
+          : "the token was rejected right after it was obtained; check the login and the invalidWhen / 401 rule";
+      }
+      // Drop the token; the next request obtains a fresh one (unless the backoff
+      // or breaker above now holds it off).
       cache.delete(profile.id);
     }
   });
