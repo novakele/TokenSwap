@@ -2,13 +2,18 @@
 
 Keep an authenticated session alive while you test, for [Caido](https://caido.io). TokenSwap runs a login (or refresh) sequence, captures the token from the response, and injects a fresh token into the requests you send — a port of Burp's **ATOR** (Authentication Token Obtain and Replace).
 
-> **Pre-release.** The first version is still in development; there is no published package yet. Build it from source (below). Screenshots will be added with the first release.
+> **Pre-release.** The first version is still in development; there is no published package yet. Build it from source (below).
+
+![TokenSwap detecting a login from captured traffic and filling in a profile to review](images/detect.gif)
 
 - [What it does](#what-it-does)
 - [Install](#install)
-- [Set up your first profile](#set-up-your-first-profile)
+- [Detect from history](#detect-from-history)
+- [Set up a profile by hand](#set-up-a-profile-by-hand)
 - [Extract: capture a token](#extract-capture-a-token)
 - [Replace: inject the token](#replace-inject-the-token)
+- [Refresh: when to obtain a new token](#refresh-when-to-obtain-a-new-token)
+- [Profiles: save, switch, import/export](#profiles-save-switch-importexport)
 - [Test run](#test-run)
 - [Secrets are redacted](#secrets-are-redacted)
 - [Build from source](#build-from-source)
@@ -20,9 +25,11 @@ Many apps expire their access token quickly. Instead of logging in again and pas
 
 1. **Login sequence** — one or more requests that obtain a token (a login, or a refresh call). A later request can reuse a value captured by an earlier one with `{{VAR}}`.
 2. **Extract** — a rule that pulls the token out of a response (by JSON path, regex, or header) and saves it under a name such as `ACCESS_TOKEN`.
-3. **Replace** — a rule that injects that value into every matching outgoing request (a header, a query parameter, or a JSON body field).
+3. **Replace** — a rule that injects that value into every matching outgoing request (a header, a query parameter, a JSON body field, or a form field).
 
 From then on, TokenSwap obtains a token when one is needed and replaces it in your traffic automatically.
+
+You can build this by hand, or let **[Detect from history](#detect-from-history)** propose it from traffic you have already captured.
 
 ## Install
 
@@ -32,36 +39,74 @@ You need Caido.
 2. In Caido, open **Plugins** in the left sidebar, click **Install Package**, and choose the zip.
 3. Open **TokenSwap** from the sidebar.
 
-**One required step:** TokenSwap only runs for hosts you map to it. Open **Settings → Upstream Plugins** and add a rule pointing your target host at TokenSwap. Without it, Caido never asks the plugin to touch your traffic.
+**One required step:** TokenSwap only runs for hosts you map to it. Open **Settings → Upstream Plugins** and add a rule pointing your target host at TokenSwap. Without it, Caido never asks the plugin to touch your traffic. (Detect and Test run work without this step — it is only needed for live injection into your traffic.)
 
-## Set up your first profile
+## Detect from history
+
+The fastest way to start. Proxy some normal traffic for your target first (log in, click around), so the login and a few authenticated requests are in Caido's history. Then:
+
+1. In **Scope → Apply to hosts**, enter the host, e.g. `api.shop.test`.
+2. Click **Detect from history**.
+
+TokenSwap reads the in-scope history and looks for a token that a response hands out and that then reappears in later requests, so it knows what to capture and where to inject it. It proposes one or more **candidates**, strongest first:
+
+- **High** — it saw the token reused, so it knows the exact injection point.
+- **Medium** — it found a token but did not see it reused, so it guesses a sensible default.
+
+It also reconstructs **multi-step** flows (a login that hands out a refresh token, or a page that hands out a CSRF token, chained into the request that uses it) and groups several tokens from one response (OpenID Connect `access_token` + `id_token`) into a single profile.
+
+Click **Apply** on a candidate to load it as a new profile. **Nothing is applied until you review the fields and Save.**
+
+## Set up a profile by hand
+
+The settings panel has five parts — scope (1), login sequence (2), extract (3), replace (4) and refresh (5):
+
+![The five parts of a TokenSwap profile: scope, login sequence, extract, replace and refresh](images/profile.webp)
 
 On the TokenSwap page:
 
-1. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`.
-2. **Login sequence**: paste the raw request that obtains the token. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
+1. **Profile → Name**: a label for this profile.
+2. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`.
+3. **Login sequence**: paste the raw request that obtains the token. Add more steps with **+ Add step**. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
 
 ## Extract: capture a token
 
-Choose how to read the token from the response:
+Choose how to read the token from the response. Add more rules with **+ Add rule**.
 
 - **JSON path** — `$.data.accessToken` reads that field from a JSON body.
 - **Regex** — the first capture group, or the whole match if there is none. Reads the body or the header block (pick which). Good for a session cookie: `session=([^;]+)` over the headers.
 - **Header** — the value of a response header by name.
 
-Give the captured value a **name** (e.g. `ACCESS_TOKEN`). Reference it elsewhere as `{{ACCESS_TOKEN}}`.
+Give the captured value a **name** (e.g. `ACCESS_TOKEN`). Reference it elsewhere as `{{ACCESS_TOKEN}}`. When a profile has more than one step, set **from step** to say which step's response the rule reads.
 
 ## Replace: inject the token
 
-Choose where the token goes in each outgoing request:
+Choose where the token goes in each outgoing request. Add more with **+ Add**.
 
 - **Header** — e.g. name `Authorization`, format `Bearer {{ACCESS_TOKEN}}`. An existing header of the same name is replaced, not duplicated.
 - **Query** — a query-string parameter.
-- **Body** — a top-level field in a JSON body.
+- **Body (JSON)** — a top-level field in a JSON body.
+- **Form** — a field in an `application/x-www-form-urlencoded` body.
+
+## Refresh: when to obtain a new token
+
+Under **Refresh**, choose when TokenSwap obtains a fresh token:
+
+- **When missing** — obtain one the first time, then reuse it.
+- **On interval** — re-obtain every *n* minutes.
+- **Re-obtain on 401/403** — also drop the cached token when the host rejects a request as unauthorized, so the next request obtains a new one.
+
+## Profiles: save, switch, import/export
+
+Keep as many profiles as you like and switch between them with the picker at the top. Profiles are saved in the plugin's own storage, so they survive a Caido restart.
+
+Use **Export** to download all your profiles as a JSON file, and **Import** to load a file back — handy for moving a setup between projects or sharing one with a teammate. (Exports contain your login requests, so treat the file as sensitive.)
 
 ## Test run
 
 **Run** sends the login sequence once and shows which value was captured and the request it would inject into — so you can confirm the rule before relying on it. Secrets are hidden by default; switch **Show tokens** to reveal them.
+
+![A test run: the captured token stays masked and is shown injected into a sample request](images/testrun.gif)
 
 ## Secrets are redacted
 

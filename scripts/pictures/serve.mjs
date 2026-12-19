@@ -1,0 +1,75 @@
+/**
+ * A tiny canned upstream for the README media, on 127.0.0.1:80. It answers the
+ * three demo auth flows with made-up data, so Caido's history and TokenSwap's
+ * Test run have something real to work on without touching any real service.
+ *
+ * Caido reaches it because prepare.mjs adds DNS rewrites sending api.shop.test
+ * and shop.test to 127.0.0.1. Run it with enough privilege to bind port 80.
+ */
+import http from "node:http";
+import { DEMO } from "./demo-data.mjs";
+
+const loginPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shop — Sign in</title></head>
+<body>
+  <h1>Sign in</h1>
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf_token" value="${DEMO.csrf}">
+    <label>Email <input name="email" type="email"></label>
+    <label>Password <input name="password" type="password"></label>
+    <button type="submit">Sign in</button>
+  </form>
+</body></html>`;
+
+function json(res, code, obj) {
+  res.writeHead(code, { "content-type": "application/json" });
+  res.end(JSON.stringify(obj));
+}
+
+const server = http.createServer((req, res) => {
+  const host = (req.headers.host ?? "").split(":")[0];
+  const url = req.url ?? "/";
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    // JWT API (VAmPI / crAPI shape): login hands out a bearer token.
+    if (host === "api.shop.test") {
+      if (req.method === "POST" && url === "/auth/login")
+        return json(res, 200, {
+          data: { accessToken: DEMO.accessToken, refreshToken: DEMO.refreshToken },
+        });
+      if (req.method === "POST" && url === "/auth/refresh")
+        return json(res, 200, { data: { accessToken: DEMO.accessToken } });
+      if (req.method === "GET" && url === "/orders") {
+        const ok = req.headers.authorization === `Bearer ${DEMO.accessToken}`;
+        return json(res, ok ? 200 : 401, ok ? { orders: [{ id: 1012, total: 42.5 }] } : { error: "unauthorized" });
+      }
+    }
+    // Web app (DVWA shape): a session cookie plus a CSRF field.
+    if (host === "shop.test") {
+      if (req.method === "GET" && url === "/login") {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "set-cookie": `session=${DEMO.sessAnon}; Path=/; HttpOnly`,
+        });
+        return res.end(loginPage);
+      }
+      if (req.method === "POST" && url === "/login") {
+        res.writeHead(302, {
+          location: "/account",
+          "set-cookie": `session=${DEMO.sessAuth}; Path=/; HttpOnly`,
+        });
+        return res.end();
+      }
+      if (req.method === "GET" && url === "/account") {
+        const ok = (req.headers.cookie ?? "").includes(`session=${DEMO.sessAuth}`);
+        res.writeHead(ok ? 200 : 401, { "content-type": "text/html; charset=utf-8" });
+        return res.end(ok ? "<!doctype html><title>Account</title><h1>Welcome back, Alex</h1>" : "<!doctype html><title>Sign in</title>");
+      }
+    }
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("not found");
+  });
+});
+
+server.listen(80, "127.0.0.1", () => console.log("canned upstream on http://127.0.0.1:80"));

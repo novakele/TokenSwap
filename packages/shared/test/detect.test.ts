@@ -42,6 +42,36 @@ describe("detectFlows", () => {
     expect(flow.profile.hosts).toEqual(["api.shop.test"]);
   });
 
+  it("carries the captured port and TLS onto the step, defaulting to 443/true", () => {
+    const [plain] = detectFlows([
+      ex({
+        port: 80,
+        tls: false,
+        request: "POST /auth/login HTTP/1.1\r\nHost: api.shop.test\r\n\r\n{}",
+        response: json({ access_token: "plain-at-abc12345" }),
+      }),
+      ex({
+        port: 80,
+        tls: false,
+        request:
+          "GET /api/me HTTP/1.1\r\nHost: api.shop.test\r\nAuthorization: Bearer plain-at-abc12345\r\n\r\n",
+      }),
+    ]);
+    expect(plain!.profile.sequence[0]).toMatchObject({ port: 80, tls: false });
+
+    const [secure] = detectFlows([
+      ex({
+        request: "POST /auth/login HTTP/1.1\r\nHost: api.shop.test\r\n\r\n{}",
+        response: json({ access_token: "secure-at-abc12345" }),
+      }),
+      ex({
+        request:
+          "GET /api/me HTTP/1.1\r\nHost: api.shop.test\r\nAuthorization: Bearer secure-at-abc12345\r\n\r\n",
+      }),
+    ]);
+    expect(secure!.profile.sequence[0]).toMatchObject({ port: 443, tls: true });
+  });
+
   it("Session cookie: correlates Set-Cookie reused in a Cookie header", () => {
     const flows = detectFlows([
       ex({

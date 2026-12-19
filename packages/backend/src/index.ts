@@ -143,6 +143,8 @@ async function scanHistory(sdk: SDK, hosts: string[]): Promise<DetectedFlow[]> {
       if (!item.response) continue;
       exchanges.push({
         host,
+        port: item.request.getPort(),
+        tls: item.request.getTls(),
         request: item.request.getRaw().toText(),
         response: item.response.getRaw().toText(),
       });

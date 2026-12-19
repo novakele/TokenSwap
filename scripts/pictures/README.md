@@ -7,19 +7,41 @@ made-up data, and check them against the Caido store's limits.
 first, then copy the files back here. It is a separate package (its own
 `node_modules`), outside the plugin build.
 
-## Still to do (first release)
+## Files
 
-- `prepare.mjs`: fill a fresh test Caido with the demo requests the README shows
-  (an OAuth2 token endpoint, a login that sets a session cookie, a refresh call),
-  using only made-up hosts and values.
-- `pictures.mjs`: drive Caido to take each numbered still and GIF.
-- Run `node lib/check.mjs ../../README.md` to check Caido's limits (each image
-  ≤ 100 KB as WebP, a GIF ≤ 40 million pixels, the README ≤ 2 MiB).
+- `serve.mjs` — a canned upstream on `127.0.0.1:80` answering the demo auth
+  flows (JWT bearer, session cookie + CSRF) with made-up data. Needs privilege
+  to bind port 80, which keeps the recorded hosts free of a `:port` suffix.
+- `demo-data.mjs` — the made-up tokens and credentials the demo uses.
+- `prepare.mjs` — seeds a fresh guest Caido: a temporary project, installs the
+  built plugin, adds DNS rewrites so the made-up hosts reach `serve.mjs`, and
+  sends the demo flows through the proxy so they land in HTTP history.
+- `pictures.mjs` — drives the TokenSwap UI with Chromium and writes the GIFs
+  and WebP stills into `out/`.
 
-## Usage (once the scripts exist)
+## Usage
+
+Needs Node 22+. A headless host also needs `xvfb` and Chromium's libraries
+(`npx playwright install --with-deps chromium`).
 
 ```bash
 pnpm install
-node prepare.mjs     # seed a throwaway Caido profile
-node pictures.mjs    # take every picture, or name the steps
+
+# 1. a throwaway guest Caido on its own empty folder (not your real instance)
+caido-cli --listen 127.0.0.1:8060 --allow-guests --no-sync --no-open --data-path /tmp/caido-pics &
+
+# 2. the canned upstream (binds port 80)
+sudo node serve.mjs &
+
+# 3. seed the project, plugin, DNS rewrites and demo history
+CAIDO=http://127.0.0.1:8060 PLUGIN_ZIP=../../dist/plugin_package.zip node prepare.mjs
+
+# 4. record — xvfb-run on a headless host; name steps to take only some
+CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node pictures.mjs   # detect profile testrun
+
+# 5. check Caido's limits, then copy out/* into ../../images/
+node lib/check.mjs ../../README.md
 ```
+
+Each image is checked as ≤ 100 KB WebP, a GIF ≤ 40 million pixels, the README
+≤ 2 MiB.

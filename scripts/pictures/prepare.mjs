@@ -1,0 +1,62 @@
+/**
+ * Seed a throwaway guest Caido for the README media:
+ *   - a fresh temporary project
+ *   - install the built plugin package
+ *   - DNS rewrites so the made-up hosts reach the canned upstream (serve.mjs)
+ *   - send the demo auth flows through the proxy, so they land in HTTP history
+ *
+ * Start a fresh guest Caido first, e.g.
+ *   caido-cli --listen 127.0.0.1:8060 --allow-guests --no-sync --no-open --data-path <empty dir>
+ * then: CAIDO=http://127.0.0.1:8060 node prepare.mjs
+ */
+import { installPlugin, routeHost, sendThroughProxy, useNewProject } from "./lib/caido.mjs";
+import { DEMO } from "./demo-data.mjs";
+
+const ZIP = process.env.PLUGIN_ZIP ?? "/home/debian/tokenswap_plugin_package.zip";
+
+await useNewProject("TokenSwap demo");
+console.log("project created");
+
+const pkg = await installPlugin(ZIP);
+console.log(`plugin installed: ${pkg.id} ${pkg.version}`);
+
+await routeHost("api.shop.test", "127.0.0.1");
+await routeHost("shop.test", "127.0.0.1");
+console.log("dns rewrites set");
+
+// JWT flow: login hands out a bearer token, then it is reused on an API call.
+await sendThroughProxy({
+  method: "POST",
+  url: "http://api.shop.test/auth/login",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ email: DEMO.email, password: DEMO.password }),
+});
+await sendThroughProxy({
+  method: "GET",
+  url: "http://api.shop.test/orders",
+  headers: { Authorization: `Bearer ${DEMO.accessToken}` },
+});
+await sendThroughProxy({
+  method: "POST",
+  url: "http://api.shop.test/auth/refresh",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ refreshToken: DEMO.refreshToken }),
+});
+
+// Session + CSRF flow: the login page issues a CSRF token and an anon session;
+// the POST sends the CSRF token back and the response sets the authed session;
+// the account page reuses that session cookie.
+await sendThroughProxy({ method: "GET", url: "http://shop.test/login" });
+await sendThroughProxy({
+  method: "POST",
+  url: "http://shop.test/login",
+  headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: `session=${DEMO.sessAnon}` },
+  body: `csrf_token=${DEMO.csrf}&email=${encodeURIComponent(DEMO.email)}&password=${encodeURIComponent(DEMO.password)}`,
+});
+await sendThroughProxy({
+  method: "GET",
+  url: "http://shop.test/account",
+  headers: { Cookie: `session=${DEMO.sessAuth}` },
+});
+
+console.log("seeded history — ready to record");

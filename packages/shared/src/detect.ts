@@ -10,6 +10,10 @@ import type {
 /** One stored request and its response, as raw text, for detection. */
 export interface HistoryExchange {
   host: string;
+  /** The port the request went to; defaults to 443 when unknown. */
+  port?: number;
+  /** Whether the request used TLS; defaults to true when unknown. */
+  tls?: boolean;
   request: string;
   response: string;
 }
@@ -322,6 +326,8 @@ export function detectFlows(
   );
   const isIssuer = issued.map((list) => list.length > 0);
   const hostOf = exchanges.map((e) => e.host);
+  const portOf = exchanges.map((e) => e.port);
+  const tlsOf = exchanges.map((e) => e.tls);
 
   const producers: Producer[] = [];
   issued.forEach((list, exId) => {
@@ -458,8 +464,8 @@ export function detectFlows(
         id: `step-${exId}-${slug(line)}`,
         name: line.split(" ").slice(0, 2).join(" ") || "Step",
         host: hostOf[exId] ?? "",
-        port: 443,
-        tls: true,
+        port: portOf[exId] ?? 443,
+        tls: tlsOf[exId] ?? true,
         raw,
       };
     });
