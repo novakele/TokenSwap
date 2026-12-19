@@ -33,13 +33,10 @@ import {
  */
 let config: Config = emptyConfig();
 
-/** Captured variables per profile, with when they were obtained and whether a
- * request carrying this token has since drawn a non-rejecting response (so it
- * is confirmed to work, and a later rejection is a normal expiry, not a strike). */
+/** Captured variables per profile, with when they were obtained. */
 interface Cached {
   vars: Record<string, string>;
   at: number;
-  good?: boolean;
 }
 const cache = new Map<string, Cached>();
 
@@ -57,18 +54,12 @@ function stateOf(id: string): ProfileRuntime {
   return r;
 }
 
-/** Recent obtain times per profile (epoch ms), for the rate cap below. */
+/** Recent obtain times per profile (epoch ms), for the obtain-rate ceilings. */
 const obtainTimes = new Map<string, number[]>();
 
-/** Clear a profile's failure state: a token is working (reused from cache after
- * surviving, or a login just succeeded cleanly). Resets the backoff/breaker. */
-function markWorking(id: string): void {
-  const r = runtime.get(id);
-  if (r === undefined) return;
-  r.failures = 0;
-  r.failedAt = undefined;
-  r.lastError = undefined;
-}
+/** Profiles stopped by the hard obtain ceiling (a login storm), until the
+ * config is re-saved. A latch, so a storm cannot quietly resume on its own. */
+const stormStopped = new Set<string>();
 
 /** The base backoff after one failure; it doubles per consecutive failure. */
 const BASE_COOLDOWN_MS = 10_000;
@@ -76,12 +67,14 @@ const BASE_COOLDOWN_MS = 10_000;
 /** The longest the backoff grows to between attempts. */
 const MAX_COOLDOWN_MS = 5 * 60_000;
 
-/** Circuit breaker: after this many consecutive failures, stop obtaining
- * entirely (pass requests through un-injected) until the config is re-saved.
- * This is the anti-lockout guard — a broken login cannot keep attempting and
- * get the user's own account locked out. Kept below common lockout thresholds
- * (often 5); healthy operation resets the count (see `markWorking`), so only a
- * genuinely broken login reaches it. */
+/** Circuit breaker for FAILED logins (the login throws, captures nothing, or
+ * hangs): after this many in a row, stop obtaining until the config is re-saved.
+ * This is the primary anti-lockout guard — wrong credentials cannot keep
+ * attempting and lock the user's own account. Kept below common lockout
+ * thresholds (often 5). A login that SUCCEEDS proves the credentials are valid,
+ * so it resets this count (sound: success here means the login itself worked;
+ * a token that is then rejected downstream is handled by the obtain ceiling,
+ * not this counter). */
 const MAX_CONSECUTIVE_FAILURES = 3;
 
 /** The backoff for `failures` consecutive failures: exponential, capped. */
@@ -100,6 +93,11 @@ function breakerMessage(failures: number): string {
   return `stopped after ${String(failures)} failed logins to avoid locking the account; fix the login and Save to retry`;
 }
 
+/** The status message once the hard obtain ceiling has stopped the profile. */
+function stormMessage(): string {
+  return "stopped after too many logins in a short time to avoid locking the account; the token is not sticking — check the login and the invalidWhen / 401 rule, then Save to retry";
+}
+
 /** A fixed, non-sensitive message for a login error. Never echoes the raw error
  * text, which can embed the login request (credentials) or response (token). */
 function safeError(err: unknown): string {
@@ -110,15 +108,20 @@ function safeError(err: unknown): string {
   return "the login request failed";
 }
 
-/** The window the obtain-rate cap looks back over. */
+/** The hard ceiling on logins (obtains) themselves — the sound anti-lockout
+ * guarantee for a token that logs in fine but is then rejected downstream (a
+ * broken token, or an over-broad invalidWhen/401 rule), which re-obtains on
+ * every rejection. Counting the logins is the only sound bound: no response can
+ * prove a token "works", because we inject into every matching request whether
+ * or not it needs auth, so a public 200 would otherwise defuse the guard. A
+ * working profile obtains rarely (a cached token is reused until invalidated;
+ * the interval is clamped to >= 1 minute), so neither window trips in normal
+ * use. Hitting either stops the profile (a latch) until the config is re-saved.
+ * Burst catches a fast storm; the long window catches a slow, steady one. */
 const OBTAIN_WINDOW_MS = 10_000;
-
-/** More obtains than this within `OBTAIN_WINDOW_MS` means the token never
- * sticks — bad credentials, or an on-401/invalidWhen rule that matches healthy
- * responses — so back off instead of running a login per request. A working
- * profile obtains rarely (a cached token is reused until it is invalidated, and
- * the interval is clamped to >= 1 minute), so this never trips in normal use. */
-const MAX_OBTAINS_PER_WINDOW = 3;
+const MAX_OBTAINS_PER_WINDOW = 5;
+const OBTAIN_LONG_WINDOW_MS = 10 * 60_000;
+const MAX_OBTAINS_PER_LONG_WINDOW = 20;
 
 /** A login step that takes longer than this is treated as a failure, so a hung
  * auth server falls into the backoff instead of wedging every request for the
@@ -232,30 +235,31 @@ async function obtain(
     const s = stateOf(profile.id);
     s.obtainedAt = now;
     s.count += 1;
-    // Rate cap: if this profile has obtained too many times in a short window,
-    // the token is not sticking (bad credentials, or a rule that invalidates
-    // healthy responses). Treat it as a failure so the backoff/breaker apply,
-    // so a scan can't drive a login per request.
+    // The login itself succeeded, so the credentials are valid: clear the
+    // failed-login count and backoff. (A token that is then rejected downstream
+    // is a successful login; it does not count here — the obtain ceiling below
+    // is what bounds that.)
+    s.failedAt = undefined;
+    s.failures = 0;
+    s.lastError = undefined;
+    // Hard obtain ceiling: record this login and, if the profile has logged in
+    // too many times in a short burst or over a long window, latch it stopped.
+    // This is the sound anti-lockout guard for a token that keeps being rejected
+    // right after it is obtained (a broken token, or an over-broad
+    // invalidWhen / 401 rule) and so re-obtains on every rejection.
     const recent = (obtainTimes.get(profile.id) ?? []).filter(
-      (t) => now - t < OBTAIN_WINDOW_MS,
+      (t) => now - t < OBTAIN_LONG_WINDOW_MS,
     );
     recent.push(now);
     obtainTimes.set(profile.id, recent);
-    if (recent.length >= MAX_OBTAINS_PER_WINDOW) {
+    const inBurst = recent.filter((t) => now - t < OBTAIN_WINDOW_MS).length;
+    if (
+      inBurst >= MAX_OBTAINS_PER_WINDOW ||
+      recent.length >= MAX_OBTAINS_PER_LONG_WINDOW
+    ) {
+      stormStopped.add(profile.id);
       s.failedAt = now;
-      s.failures = (s.failures ?? 0) + 1;
-      s.lastError = brokeOff(s.failures)
-        ? breakerMessage(s.failures)
-        : "the token keeps being rejected right after it is obtained; check the login and the invalidWhen / 401 rule";
-      obtainTimes.set(profile.id, []);
-    } else {
-      // A fresh token is cached, but obtaining one is NOT proof it works, so do
-      // not reset `failures` here — otherwise a token that is obtained then
-      // immediately rejected over and over would never reach the breaker. The
-      // count is cleared only when a request that actually carried this token
-      // draws a non-rejecting response (see `markWorking` in the response hook).
-      // Just clear the cooldown so this new token gets used.
-      s.failedAt = undefined;
+      s.lastError = stormMessage();
     }
     return vars;
   } catch (err) {
@@ -289,10 +293,19 @@ async function resolveVars(
         ? mins
         : 50) * 60_000;
     if (Date.now() - hit.at < ms) return hit.vars;
+    // Stale (interval elapsed): drop it so we do not pass a request through
+    // un-injected while a token is still cached — the response hook keys off
+    // "a token is cached" to tell our traffic from unrelated traffic.
+    cache.delete(profile.id);
+  }
+  // Hard obtain ceiling tripped: a login storm was stopped; do not obtain again
+  // until the config is re-saved (anti-lockout — see `obtain`).
+  if (stormStopped.has(profile.id) && !inflight.has(profile.id)) {
+    return undefined;
   }
   const s = runtime.get(profile.id);
   const failures = s?.failures ?? 0;
-  // Circuit breaker: after too many consecutive failures, stop obtaining
+  // Circuit breaker: after too many consecutive FAILED logins, stop obtaining
   // entirely until the config is re-saved. This is the anti-lockout guard — a
   // broken login never keeps attempting and locking the user's own account.
   if (failures >= MAX_CONSECUTIVE_FAILURES && !inflight.has(profile.id)) {
@@ -320,12 +333,13 @@ function getConfig(_sdk: SDK): Config {
 }
 
 /** Forget everything tracked for one profile (cache, runtime, backoff/breaker,
- * in-flight login, rate-cap history). */
+ * in-flight login, obtain history, storm latch). */
 function resetProfileState(id: string): void {
   cache.delete(id);
   runtime.delete(id);
   inflight.delete(id);
   obtainTimes.delete(id);
+  stormStopped.delete(id);
 }
 
 /** A canonical JSON string with object keys sorted at every depth, so two
@@ -560,16 +574,6 @@ export function init(sdk: SDK<API>) {
       const hasBodyRule =
         refresh.invalidWhen !== undefined && refresh.invalidWhen !== "";
       if (refresh.onUnauthorized !== true && !hasBodyRule) return;
-      // React only while this profile has a cached token. That is the
-      // correlation: whenever a token is cached, `resolveVars` returns it before
-      // the backoff/breaker checks, so every request to this host is injected
-      // and every response here is for one of our injected requests. When the
-      // cache is empty (backoff or a tripped breaker), nothing was injected, so
-      // a response here is unrelated traffic and must be ignored — otherwise a
-      // passing response could wrongly clear a tripped breaker. (We cannot read
-      // our injected value back here: this hook sees the pre-injection request.)
-      const hit = cache.get(profile.id);
-      if (hit === undefined) return;
       // Only decode the body when a body rule is set, skip obviously-binary
       // responses, and cap the scanned length — a body match is not free and the
       // regex is user-supplied.
@@ -578,30 +582,15 @@ export function init(sdk: SDK<API>) {
           ? (response.getBody()?.toText() ?? "").slice(0, BODY_SCAN_LIMIT)
           : "";
       if (shouldInvalidate(refresh, { code: response.getCode(), body })) {
-        // Our injected token was rejected. If it had never yet drawn a good
-        // response, it is not sticking — a genuinely broken token, or an on-401
-        // / invalidWhen rule matching healthy responses. Count it toward the
-        // breaker, regardless of how long the rejection took to arrive or how
-        // sparse the traffic is, so the profile backs off and eventually stops
-        // instead of re-obtaining forever. A token that had worked before is
-        // only expiring now — that is not a strike.
-        if (hit.good !== true) {
-          const s = stateOf(profile.id);
-          s.failedAt = Date.now();
-          s.failures = (s.failures ?? 0) + 1;
-          s.lastError = brokeOff(s.failures)
-            ? breakerMessage(s.failures)
-            : "the token was rejected right after it was obtained; check the login and the invalidWhen / 401 rule";
-        }
-        // Drop the token; the next request obtains a fresh one (unless the
-        // backoff or breaker above now holds it off).
+        // The token looks no longer valid: drop it so the next request obtains a
+        // fresh one. This is only the refresh feature — it makes no anti-lockout
+        // decision, because this hook cannot tell whether the response was for a
+        // request that carried our token (it sees the pre-injection request) and
+        // a non-rejecting response does not prove the token works (we inject into
+        // every matching request, auth-relevant or not). All anti-lockout bounds
+        // live on the obtain side (the failed-login breaker and the obtain
+        // ceiling), which count logins, not responses.
         cache.delete(profile.id);
-      } else {
-        // Our injected token drew a non-rejecting response: it works. Mark it so
-        // a later expiry is not mistaken for a broken login, and clear the
-        // failure count — this is the real proof-of-working signal.
-        hit.good = true;
-        markWorking(profile.id);
       }
     } catch {
       // Read-only hook: never let an odd response disrupt anything.
