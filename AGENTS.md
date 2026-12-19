@@ -79,6 +79,8 @@ These type-check against `@caido/sdk-backend` / `@caido/sdk-frontend` 0.57 — t
 3. Map the host to TokenSwap in **Settings → Upstream Plugins**.
 4. Configure a profile, use **Test run** to confirm the capture, then send real traffic through Replay/Automate and confirm the token is injected and refreshed.
 
+For a scripted end-to-end check against disposable vulnerable apps — JWT (VAmPI), OAuth2/OIDC + discovery (a bundled mock), CSRF + session cookie (DVWA) and SAML SSO (SimpleSAMLphp), each proven **gated without TokenSwap, authed with it** — use the **live-injection rig** in `scripts/rig/` (`README.md` there has the full workflow, run on the `dva-docker.incus` lab VM). Run it after any backend change; the anti-lockout matrix and the pictures pipeline use the same `caido-cli` + `caido-pictures` setup.
+
 ## Release
 
 Forgejo (`git.breakme.ca/reparationlanglois/TokenSwap`) is the source. It mirrors to GitHub (`novakele/TokenSwap`), where the Caido store reads releases. **Never commit, merge or tag on GitHub:** the mirror overwrites it.
