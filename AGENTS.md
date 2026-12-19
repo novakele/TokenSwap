@@ -5,7 +5,7 @@ Caido plugin. A port of Burp's **ATOR** (Authentication Token Obtain and Replace
 ## Rules
 
 - **Users are not experts.** Keep the README a step-by-step guide with current pictures. If you change visible text or layout, retake the images that show it.
-- **This repo is public.** No real hosts, tokens, client data or private addresses in code, tests or images. Use `shop.test`, `alex.martin@shop.test` and made-up values.
+- **This repo is public.** No real hosts, tokens, client data or private addresses in code, tests or images. Use `shop.test`, `alex.martin@shop.test` and made-up values. The one exception is the per-auth-type example media (`images/auth-*.gif`), recorded by the maintainer against a disposable, non-routable lab of intentionally vulnerable apps (`dva-docker.incus`: VAmPI, DVWA, WebGoat); those throwaway hosts and test tokens are deliberately shown. Everywhere else, stay with made-up values.
 - **Secrets are the whole point, so handle them carefully.** Redact captured values in any preview or log; reveal only when the user asks. Never log a token. Never show a secret's length.
 - **Caido store policy:** no telemetry, no network calls of our own, no self-update, no loading assets from the internet, no obfuscation. Nothing may suggest that Caido made the plugin.
 - **Do not push a version tag without the maintainer's approval.** It publishes a release that cannot be changed.

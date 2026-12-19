@@ -16,8 +16,11 @@ first, then copy the files back here. It is a separate package (its own
 - `prepare.mjs` — seeds a fresh guest Caido: a temporary project, installs the
   built plugin, adds DNS rewrites so the made-up hosts reach `serve.mjs`, and
   sends the demo flows through the proxy so they land in HTTP history.
-- `pictures.mjs` — drives the TokenSwap UI with Chromium and writes the GIFs
-  and WebP stills into `out/`.
+- `pictures.mjs` — drives the TokenSwap UI with Chromium and writes the
+  Detect / profile / Test-run GIFs and stills into `out/`.
+- `examples.mjs` — records a build-it-by-hand GIF per auth type (JWT, session
+  cookie, CSRF) against the live DVA lab (`DVA_HOST`, default
+  `dva-docker.incus`); its Test runs hit the real apps, so they must be up.
 
 ## Usage
 
@@ -38,6 +41,9 @@ CAIDO=http://127.0.0.1:8060 PLUGIN_ZIP=../../dist/plugin_package.zip node prepar
 
 # 4. record — xvfb-run on a headless host; name steps to take only some
 CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node pictures.mjs   # detect profile testrun
+
+# 4b. the per-auth-type walkthroughs (these hit the real DVA lab)
+CAIDO=http://127.0.0.1:8060 OUT=out xvfb-run -a node examples.mjs   # jwt cookie csrf
 
 # 5. check Caido's limits, then copy out/* into ../../images/
 node lib/check.mjs ../../README.md

@@ -33,6 +33,10 @@ const methodOptions = [
   { id: "json", label: "JSON path" },
   { id: "header", label: "Header" },
 ] as const;
+const fromOptions = [
+  { id: "body", label: "Body" },
+  { id: "headers", label: "Headers" },
+] as const;
 const locationOptions = [
   { id: "header", label: "Header" },
   { id: "body", label: "Body (JSON)" },
@@ -330,7 +334,7 @@ async function onImportFile(event: Event): Promise<void> {
     <div v-if="active" class="flex min-h-0 flex-1">
       <!-- Settings panel -->
       <aside
-        class="w-96 shrink-0 overflow-auto border-r border-line-subtle p-4"
+        class="w-1/3 shrink-0 overflow-auto border-r border-line-subtle p-4"
       >
         <section class="mb-6">
           <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
@@ -411,6 +415,26 @@ async function onImportFile(event: Event): Promise<void> {
                 ✕
               </button>
             </div>
+            <div class="mb-2 flex items-center gap-2">
+              <input
+                v-model="s.host"
+                aria-label="Host"
+                placeholder="host"
+                type="text"
+                class="min-w-0 flex-1 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+              <input
+                v-model.number="s.port"
+                aria-label="Port"
+                type="number"
+                min="1"
+                class="w-16 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+              />
+              <label class="flex items-center gap-1 text-caption text-fg-muted">
+                <input v-model="s.tls" type="checkbox" aria-label="TLS" />
+                TLS
+              </label>
+            </div>
             <label class="mb-1 block text-caption text-fg-muted"
               >Request (raw — use <span v-pre>{{ VAR }}</span> for captured
               values)</label
@@ -418,8 +442,8 @@ async function onImportFile(event: Event): Promise<void> {
             <textarea
               v-model="s.raw"
               spellcheck="false"
-              rows="6"
-              class="w-full rounded border border-line-subtle bg-surface-subtle p-2 font-mono text-caption"
+              rows="12"
+              class="w-full resize-y rounded border border-line-subtle bg-surface-subtle p-2 font-mono text-caption leading-relaxed"
             ></textarea>
           </div>
         </section>
@@ -460,6 +484,17 @@ async function onImportFile(event: Event): Promise<void> {
               type="text"
               class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
             />
+            <div
+              v-if="r.method === 'regex'"
+              class="mb-2 flex items-center justify-between"
+            >
+              <span class="text-caption text-fg-muted">Read from</span>
+              <Switch
+                v-model="r.from"
+                label="Read from"
+                :options="fromOptions"
+              />
+            </div>
             <div class="flex items-center gap-2">
               <input
                 v-model="r.name"

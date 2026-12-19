@@ -13,6 +13,7 @@ Keep an authenticated session alive while you test, for [Caido](https://caido.io
 - [Extract: capture a token](#extract-capture-a-token)
 - [Replace: inject the token](#replace-inject-the-token)
 - [Refresh: when to obtain a new token](#refresh-when-to-obtain-a-new-token)
+- [Examples by auth type](#examples-by-auth-type)
 - [Profiles: save, switch, import/export](#profiles-save-switch-importexport)
 - [Test run](#test-run)
 - [Secrets are redacted](#secrets-are-redacted)
@@ -67,7 +68,7 @@ On the TokenSwap page:
 
 1. **Profile → Name**: a label for this profile.
 2. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`.
-3. **Login sequence**: paste the raw request that obtains the token. Add more steps with **+ Add step**. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
+3. **Login sequence**: paste the raw request that obtains the token, and set its **host**, **port** and **TLS** — these decide where the request is actually sent. Add more steps with **+ Add step**. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
 
 ## Extract: capture a token
 
@@ -95,6 +96,42 @@ Under **Refresh**, choose when TokenSwap obtains a fresh token:
 - **When missing** — obtain one the first time, then reuse it.
 - **On interval** — re-obtain every *n* minutes.
 - **Re-obtain on 401/403** — also drop the cached token when the host rejects a request as unauthorized, so the next request obtains a new one.
+
+## Examples by auth type
+
+These were built by hand against a throwaway lab of deliberately vulnerable apps (the OWASP **VAmPI**, **DVWA** and **WebGoat** projects) on a private, non-routable network, so the hosts and tokens shown are disposable test values.
+
+### Bearer token (JWT in a JSON response)
+
+A login returns a token in the JSON body; you send it back as `Authorization: Bearer …`.
+
+![Building a JWT bearer profile by hand and running it](images/auth-jwt.gif)
+
+- **Login sequence** — one step: `POST /users/v1/login` (host `dva-docker.incus`, port `5000`, TLS off) with the JSON credentials.
+- **Extract** — **JSON path** `$.auth_token` → `AUTH_TOKEN`.
+- **Replace** — **header** `Authorization` = `Bearer {{AUTH_TOKEN}}`.
+
+### Session cookie
+
+A login sets a session cookie; you capture it from the response headers and send it back on every request.
+
+![Building a session-cookie profile by hand and running it](images/auth-cookie.gif)
+
+- **Login sequence** — one step: the form `POST /WebGoat/login` (port `8082`, TLS off).
+- **Extract** — **Regex** `JSESSIONID=([^;]+)` reading the **Headers** → `JSESSIONID`.
+- **Replace** — **header** `Cookie` = `JSESSIONID={{JSESSIONID}}`.
+
+### CSRF token (a two-step form login)
+
+The login form carries a one-time CSRF token, and the server ties it to a session cookie you must send back when you post the credentials. TokenSwap captures both from the first request and chains them into the second with `{{VAR}}`.
+
+![Building a CSRF and session profile by hand and running it](images/auth-csrf.gif)
+
+- **Login sequence** — two steps (port `8080`, TLS off): `GET /login.php`, then `POST /login.php` whose body carries `user_token={{USER_TOKEN}}` and whose `Cookie` header is `PHPSESSID={{SESSION}}`.
+- **Extract** (both read **step 0**) — **Regex** `name='user_token' value='([0-9a-f]+)'` over the **Body** → `USER_TOKEN`; **Regex** `PHPSESSID=([^;]+)` over the **Headers** → `SESSION`.
+- **Replace** — **header** `Cookie` = `PHPSESSID={{SESSION}}`.
+
+Use **Test run** to confirm each one — it obtains the token and shows exactly where it is injected.
 
 ## Profiles: save, switch, import/export
 

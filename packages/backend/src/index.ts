@@ -16,6 +16,7 @@ import {
   type TestRunResult,
   upsertForm,
   upsertQuery,
+  utf8Length,
 } from "shared";
 
 /**
@@ -37,7 +38,13 @@ const MASK = "\u2022".repeat(8);
 /** A Send backed by Caido. `plugins: false` stops it re-triggering us. */
 function makeSend(sdk: SDK): Send {
   return async ({ host, port, tls, raw }) => {
-    const spec = RequestSpec.parse(raw);
+    // Accept hand-typed requests with bare LF line ends, not just CRLF.
+    const spec = RequestSpec.parse(raw.replace(/\r?\n/g, "\r\n"));
+    // Fix the Content-Length to match the body a hand-typed request may omit.
+    const body = spec.getBody()?.toText();
+    if (body !== undefined && body !== "") {
+      spec.setHeader("Content-Length", String(utf8Length(body)));
+    }
     spec.setHost(host);
     spec.setPort(port);
     spec.setTls(tls);

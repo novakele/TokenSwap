@@ -26,7 +26,7 @@ function safeDecode(s: string): string {
 }
 
 /** UTF-8 byte length of a string, without TextEncoder (kept platform-neutral). */
-function utf8Length(s: string): number {
+export function utf8Length(s: string): number {
   let n = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);

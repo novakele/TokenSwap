@@ -81,7 +81,7 @@ if (wanted("profile")) {
     await page.waitForTimeout(500);
     await page.getByRole("button", { name: "Apply" }).last().click();
     await page.waitForTimeout(1200);
-    await page.setViewportSize({ width: 1440, height: 1180 });
+    await page.setViewportSize({ width: 1440, height: 1360 });
     await page.evaluate(() => {
       const a = document.querySelector("aside");
       if (a) a.scrollTop = 0;
