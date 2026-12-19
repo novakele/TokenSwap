@@ -66,15 +66,35 @@ async function fillProfile(page, rec, spec) {
   }
   await page.waitForTimeout(400);
 
-  await rec.caption("4 · Inject it into every matching request");
-  for (let k = 0; k < spec.targets.length; k++) {
-    if (k > 0) await click(page, section(page, "Replace").getByText("+ Add"));
-    const t = spec.targets[k];
-    const card = cards(page, "Replace").nth(k);
-    await card.getByRole("group", { name: "Replacement target" }).getByRole("button", { name: locationLabel[t.location], exact: true }).click();
-    await card.getByLabel("Header, key or field name").fill(t.name);
-    await card.getByLabel("Value format").fill(t.format);
-    await page.waitForTimeout(500);
+  if (spec.saml) {
+    // A SAML/SSO login keeps its session in cookies, so there is no Replace
+    // rule — drop the new profile's default bearer rule, then turn on the two
+    // Browser-login switches.
+    await rec.caption("4 · Turn on the browser-login (SAML / SSO) switches");
+    const rm = section(page, "Replace").getByRole("button", { name: "Remove replacement 0" });
+    if (await rm.count()) await rm.click();
+    await page.waitForTimeout(400);
+    const bl = section(page, "Browser login (SAML / SSO)");
+    await bl
+      .getByRole("group", { name: "Follow redirects during login" })
+      .getByRole("button", { name: "On", exact: true })
+      .click();
+    await bl
+      .getByRole("group", { name: "Replay session cookies" })
+      .getByRole("button", { name: "On", exact: true })
+      .click();
+    await page.waitForTimeout(700);
+  } else {
+    await rec.caption("4 · Inject it into every matching request");
+    for (let k = 0; k < spec.targets.length; k++) {
+      if (k > 0) await click(page, section(page, "Replace").getByText("+ Add"));
+      const t = spec.targets[k];
+      const card = cards(page, "Replace").nth(k);
+      await card.getByRole("group", { name: "Replacement target" }).getByRole("button", { name: locationLabel[t.location], exact: true }).click();
+      await card.getByLabel("Header, key or field name").fill(t.name);
+      await card.getByLabel("Value format").fill(t.format);
+      await page.waitForTimeout(500);
+    }
   }
   await page.waitForTimeout(400);
 }
@@ -89,10 +109,18 @@ async function record(spec, file) {
     await rec.start();
     await fillProfile(page, rec, spec);
     await page.getByRole("group", { name: "Show tokens" }).getByRole("button", { name: "Shown", exact: true }).click();
-    await rec.caption("5 · Test run — obtain and inject the token");
+    await rec.caption(
+      spec.saml
+        ? "5 · Test run — drive the login and replay the session"
+        : "5 · Test run — obtain and inject the token",
+    );
     await click(page, page.getByRole("button", { name: "Run", exact: true }));
-    await page.getByText("Injected into request").waitFor({ timeout: 20000 });
-    await page.getByText(spec.expect, { exact: true }).first().waitFor({ timeout: 20000 });
+    if (spec.saml) {
+      await page.getByText("Established a session", { exact: false }).first().waitFor({ timeout: 25000 });
+    } else {
+      await page.getByText("Injected into request").waitFor({ timeout: 20000 });
+      await page.getByText(spec.expect, { exact: true }).first().waitFor({ timeout: 20000 });
+    }
     await page.waitForTimeout(1800);
     await rec.caption("");
     await rec.stop({ width: 1000 });
@@ -159,6 +187,40 @@ const specs = {
       { method: "regex", pattern: "PHPSESSID=([^;]+)", from: "headers", varName: "SESSION", step: 0 },
     ],
     targets: [{ location: "header", name: "Cookie", format: "PHPSESSID={{SESSION}}" }],
+  },
+  saml: {
+    name: "SimpleSAMLphp — SAML / SSO",
+    hosts: "localhost",
+    saml: true,
+    steps: [
+      {
+        name: "Initiate at the SP",
+        host: "localhost",
+        port: 8181,
+        tls: false,
+        raw: `GET /simplesaml/module.php/core/authenticate.php?as=Test-IdP HTTP/1.1\nHost: localhost:8181\n\n`,
+      },
+      {
+        name: "Sign in at the IdP",
+        host: "localhost",
+        port: 8083,
+        tls: false,
+        raw: `POST /simplesaml/module.php/core/loginuserpass.php?AuthState={{AuthState|unhtml|url}} HTTP/1.1\nHost: localhost:8083\nContent-Type: application/x-www-form-urlencoded\n\nusername=user1&password=user1pass&AuthState={{AuthState|unhtml|url}}`,
+      },
+      {
+        name: "Post the assertion to the ACS",
+        host: "localhost",
+        port: 8181,
+        tls: false,
+        raw: `POST /simplesaml/module.php/saml/sp/saml2-acs.php/Test-IdP HTTP/1.1\nHost: localhost:8181\nContent-Type: application/x-www-form-urlencoded\n\nSAMLResponse={{SAMLResponse|url}}&RelayState={{RelayState|url}}`,
+      },
+    ],
+    rules: [
+      { method: "regex", pattern: `name="AuthState" value="([^"]*)"`, from: "body", varName: "AuthState", step: 0 },
+      { method: "regex", pattern: `name="SAMLResponse" value="([^"]*)"`, from: "body", varName: "SAMLResponse", step: 1 },
+      { method: "regex", pattern: `name="RelayState" value="([^"]*)"`, from: "body", varName: "RelayState", step: 1 },
+    ],
+    targets: [],
   },
 };
 

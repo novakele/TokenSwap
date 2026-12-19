@@ -48,7 +48,8 @@ if (wanted("detect")) {
     await page.waitForTimeout(400);
     await rec.caption("2 · Detect the login from traffic you captured");
     await click(page, page.getByRole("button", { name: "Detect from history" }));
-    await page.getByText("Detected auth flows").waitFor({ timeout: 10000 });
+    // The first scan is cold and can take a while; later steps are warm.
+    await page.getByText("Detected auth flows").waitFor({ timeout: 30000 });
     await page.waitForTimeout(700);
     await rec.caption("3 · TokenSwap rebuilt each flow — pick one");
     const apply = page.getByRole("button", { name: "Apply" });

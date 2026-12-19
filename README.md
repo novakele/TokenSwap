@@ -179,6 +179,8 @@ These are bearer tokens with a little more shape. Each is a variation on the JWT
 
 A SAML login is not one token — it is a short conversation: the app (the *service provider*) bounces you to an identity provider, you sign in there, and the identity provider posts a signed assertion back to the app, which sets a **session cookie**. A browser follows all those redirects and form posts for you. TokenSwap can do the same.
 
+![Building a SAML/SSO profile by hand: the login sequence, the browser-login switches, and a Test run that establishes the session](images/auth-saml.gif)
+
 - **Automatically** — Detect correlates a single value reused across requests; it does **not** reconstruct a multi-redirect SAML handshake, so there is no auto-candidate for SSO. Build it by hand, below.
 - **By hand** — turn on both switches under **Browser login (SAML / SSO)**:
   - **Follow redirects during login** — each login step chases its `3xx` redirects (and the auto-submit form posts you script) to the end, carrying cookies across every hop.

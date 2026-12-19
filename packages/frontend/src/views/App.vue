@@ -804,7 +804,6 @@ async function onImportFile(event: Event): Promise<void> {
                 :options="locationOptions"
               />
               <button
-                v-if="active.replace.length > 1"
                 class="text-caption text-fg-muted"
                 :aria-label="`Remove replacement ${i}`"
                 @click="removeTarget(i)"
