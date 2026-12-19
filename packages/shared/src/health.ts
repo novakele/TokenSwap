@@ -1,5 +1,5 @@
-import type { HealthCheck } from "./types";
 import { compileRegex } from "./regex";
+import type { HealthCheck } from "./types";
 
 /**
  * Evaluate a post-login health check against the response it produced. Returns

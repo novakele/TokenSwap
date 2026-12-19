@@ -114,6 +114,14 @@ The reactive options (everything but the interval and the JWT one) let the respo
 
 Make the body regex specific: match the error envelope (e.g. `"code":\s*"UNAUTHENTICATED"`), not a bare word that could appear in a normal response. Note that a GraphQL *partial success* returns `200` with both `data` and `errors`, so an over-broad regex can re-login on a response that was mostly fine. The scan looks only at text responses and the first 64 KB. Keep the pattern simple: a pattern that nests quantifiers (like `(a+)+`) can be very slow on large responses, and TokenSwap shows a warning next to such a pattern — prefer a plain, anchored match.
 
+## Health check
+
+A captured token is not proof the session works. Turn on **Health check** to send one request right after each login — carrying the token, exactly like your live traffic — and require a healthy response before TokenSwap trusts it.
+
+- Give it a request (for example `GET /api/me`) and, optionally, the status codes that count as healthy (default: any `2xx`) and a regex the body **must match** (a marker that proves you are logged in) or **must not match** (a login-form marker that would mean the session is not really authenticated).
+- If the check fails, the login counts as failed: TokenSwap backs off through the same guard below instead of injecting a token that does not work, and the status line shows why.
+- **Test run** runs the health check too and reports *Session validated* when it passes.
+
 ## Under load, and when a login fails
 
 - **One login at a time.** When many requests arrive at once with no cached token (a scan, a page's parallel calls), they share a single login instead of each starting their own.

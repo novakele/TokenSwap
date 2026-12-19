@@ -11,6 +11,7 @@ import {
   type DiscoveryResult,
   earliestJwtExpMs,
   emptyConfig,
+  evaluateHealth,
   fetchDiscovery,
   freshGuardState,
   type GuardState,
@@ -33,6 +34,7 @@ import {
   scopeAllows,
   type Send,
   type SequenceResult,
+  type SequenceStep,
   setJsonField,
   shouldInvalidate,
   substituteVars,
@@ -183,6 +185,36 @@ function makeSend(sdk: SDK): Send {
   };
 }
 
+/** Send a profile's post-login health-check request carrying the freshly
+ * obtained token — the same Replace rules and session cookies live traffic
+ * gets — and return just the status and body for `evaluateHealth`. */
+async function sendHealthCheck(
+  sdk: SDK,
+  profile: Profile,
+  result: SequenceResult,
+  hc: SequenceStep,
+): Promise<{ status: number; body: string }> {
+  const targets = [...profile.replace];
+  if (profile.replaySessionCookies === true) {
+    const cookies = cookieHeaderFor(result.jar, hc.host);
+    if (cookies !== "")
+      targets.push({
+        location: "header",
+        name: "Cookie",
+        format: cookies,
+        merge: true,
+      });
+  }
+  const raw = applyTargets(hc.raw, targets, result.vars);
+  const resp = await makeSend(sdk)({
+    host: hc.host,
+    port: hc.port,
+    tls: hc.tls,
+    raw,
+  });
+  return { status: resp.status, body: resp.body };
+}
+
 /** Obtain a token once, sharing a single login across concurrent callers, and
  * record success/failure for the status line. Throws if the login fails or
  * captures nothing the replacements use. */
@@ -202,6 +234,23 @@ async function obtain(sdk: SDK, profile: Profile): Promise<SequenceResult> {
       !profile.hosts.some((h) => jarHasHost(result.jar, h))
     ) {
       throw new Error("the login ran but established no session cookie");
+    }
+    // A post-login health check proves the obtained token actually works. A
+    // failure throws, so it counts as a failed login through the same breaker —
+    // a token that does not work backs off instead of being trusted.
+    if (profile.healthCheck) {
+      const verdict = evaluateHealth(
+        await sendHealthCheck(
+          sdk,
+          profile,
+          result,
+          profile.healthCheck.request,
+        ),
+        profile.healthCheck,
+      );
+      if (!verdict.ok) {
+        throw new Error(`the login's health check failed: ${verdict.reason}`);
+      }
     }
     return result;
   })();
@@ -438,6 +487,38 @@ async function testRun(
         `No value was captured for ${[...empty].join(", ")}, so that replacement will be empty.`,
       );
     }
+    // Run the health check too, so Test run reports whether the session works.
+    // A failure counts toward the breaker (conservative, like a failed test).
+    let healthMsg = "";
+    if (profile.healthCheck) {
+      const verdict = evaluateHealth(
+        await sendHealthCheck(
+          sdk,
+          profile,
+          { vars, jar },
+          profile.healthCheck.request,
+        ),
+        profile.healthCheck,
+      );
+      if (!verdict.ok) {
+        guards.set(
+          profile.id,
+          recordFailure(
+            guardOf(profile.id),
+            Date.now(),
+            `health check: ${verdict.reason}`,
+          ),
+        );
+        return {
+          ok: false,
+          message: `Health check failed: ${verdict.reason}`,
+          variables,
+          preview,
+          warnings,
+        };
+      }
+      healthMsg = " Session validated.";
+    }
     const session =
       sessionCookies > 0
         ? `Established a session (${String(sessionCookies)} cookie${sessionCookies === 1 ? "" : "s"}).`
@@ -449,11 +530,11 @@ async function testRun(
     return {
       ok: (count > 0 || sessionCookies > 0) && empty.size === 0,
       message:
-        session === ""
+        (session === ""
           ? valuesMsg
           : count > 0
             ? `${valuesMsg} ${session}`
-            : session,
+            : session) + healthMsg,
       variables,
       preview,
       warnings,

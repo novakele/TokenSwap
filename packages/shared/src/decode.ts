@@ -169,7 +169,11 @@ export function decodeToken(value: string): DecodedToken {
     const bytes = b64ToBytes(value);
     if (bytes !== undefined && printable(bytes)) {
       const text = toText(bytes);
-      const token: DecodedToken = { kind: "base64url", label: "Base64URL", text };
+      const token: DecodedToken = {
+        kind: "base64url",
+        label: "Base64URL",
+        text,
+      };
       const claims = jsonObject(text);
       if (claims !== undefined) token.claims = claims;
       return token;
@@ -185,7 +189,11 @@ export function decodeToken(value: string): DecodedToken {
   }
 
   // 4. Hex (even length ≥ 2).
-  if (/^[0-9a-fA-F]+$/.test(value) && value.length >= 2 && value.length % 2 === 0) {
+  if (
+    /^[0-9a-fA-F]+$/.test(value) &&
+    value.length >= 2 &&
+    value.length % 2 === 0
+  ) {
     const bytes = hexToBytes(value);
     if (printable(bytes)) {
       return { kind: "hex", label: "Hex", text: toText(bytes) };
@@ -239,7 +247,9 @@ export function tokenExpMs(value: string): number | undefined {
 }
 
 /** The soonest `tokenExpMs` across the captured values, or `undefined`. */
-export function earliestExpMs(vars: Record<string, string>): number | undefined {
+export function earliestExpMs(
+  vars: Record<string, string>,
+): number | undefined {
   let min: number | undefined;
   for (const v of Object.values(vars)) {
     const exp = tokenExpMs(v);

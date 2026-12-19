@@ -177,6 +177,56 @@ const replaySessionCookies = computed<boolean>({
   },
 });
 
+// Health check: an optional request sent with the obtained token to prove the
+// session actually works (a failure backs off like a failed login).
+const healthCheckEnabled = computed<boolean>({
+  get: () => active.value?.healthCheck !== undefined,
+  set: (v) => {
+    if (!active.value) return;
+    if (v && active.value.healthCheck === undefined) {
+      const host = active.value.hosts[0] ?? "api.shop.test";
+      active.value.healthCheck = {
+        request: {
+          id: uid(),
+          name: "Health check",
+          host,
+          port: 443,
+          tls: true,
+          raw: `GET /api/me HTTP/1.1\r\nHost: ${host}\r\n\r\n`,
+        },
+      };
+    } else if (!v) {
+      active.value.healthCheck = undefined;
+    }
+  },
+});
+const healthStatusText = computed<string>({
+  get: () => (active.value?.healthCheck?.status ?? []).join(", "),
+  set: (text) => {
+    const hc = active.value?.healthCheck;
+    if (!hc) return;
+    const codes = text
+      .split(",")
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => Number.isFinite(n));
+    hc.status = codes.length > 0 ? codes : undefined;
+  },
+});
+const healthBodyMatches = computed<string>({
+  get: () => active.value?.healthCheck?.bodyMatches ?? "",
+  set: (v) => {
+    const hc = active.value?.healthCheck;
+    if (hc) hc.bodyMatches = v === "" ? undefined : v;
+  },
+});
+const healthBodyAbsent = computed<string>({
+  get: () => active.value?.healthCheck?.bodyAbsent ?? "",
+  set: (v) => {
+    const hc = active.value?.healthCheck;
+    if (hc) hc.bodyAbsent = v === "" ? undefined : v;
+  },
+});
+
 /** Shown literally in the help text (kept out of the template so Vue does not
  * try to interpolate the braces). */
 const varFilterExample = "{{AuthState|unhtml|url}}";
@@ -1231,6 +1281,93 @@ async function onImportFile(event: Event): Promise<void> {
             This pattern nests quantifiers (e.g. <code>(a+)+</code>) and can be
             very slow on large responses. Consider a simpler, anchored pattern.
           </p>
+        </section>
+
+        <section class="mb-2">
+          <div class="mb-2 flex items-center justify-between">
+            <h2 class="text-caption font-bold uppercase text-fg-muted">
+              Health check
+            </h2>
+            <Switch
+              v-model="healthCheckEnabled"
+              label="Enable health check"
+              :options="onOffOptions"
+            />
+          </div>
+          <p class="mb-2 text-caption text-fg-muted">
+            After each login, send one request carrying the token and require a
+            healthy response. If it fails, the login is treated as failed, so a
+            token that does not actually work backs off instead of being
+            trusted.
+          </p>
+          <div
+            v-if="active.healthCheck"
+            class="rounded border border-line-subtle p-2"
+          >
+            <div class="mb-2 flex items-center gap-2">
+              <input
+                v-model="active.healthCheck.request.host"
+                aria-label="Health check host"
+                placeholder="host"
+                type="text"
+                class="min-w-0 flex-1 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+              <input
+                v-model.number="active.healthCheck.request.port"
+                aria-label="Health check port"
+                type="number"
+                min="1"
+                class="w-16 rounded border border-line-subtle bg-surface-subtle px-2 py-1 text-caption"
+              />
+              <label class="flex items-center gap-1 text-caption text-fg-muted">
+                <input
+                  v-model="active.healthCheck.request.tls"
+                  type="checkbox"
+                  aria-label="Health check TLS"
+                />
+                TLS
+              </label>
+            </div>
+            <label class="mb-1 block text-caption text-fg-muted"
+              >Request (raw — the Replace rules are applied to it)</label
+            >
+            <textarea
+              v-model="active.healthCheck.request.raw"
+              spellcheck="false"
+              rows="6"
+              class="w-full resize-y rounded border border-line-subtle bg-surface-subtle p-2 font-mono text-caption leading-relaxed"
+            ></textarea>
+            <label class="mt-2 block text-caption text-fg-muted">
+              Healthy status codes (default: any 2xx)
+              <input
+                v-model="healthStatusText"
+                type="text"
+                placeholder="e.g. 200, 204"
+                aria-label="Healthy status codes"
+                class="mt-1 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+            </label>
+            <label class="mt-2 block text-caption text-fg-muted">
+              Body must match (optional regex)
+              <input
+                v-model="healthBodyMatches"
+                type="text"
+                placeholder="a marker that proves you are logged in"
+                aria-label="Body must match"
+                class="mt-1 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+            </label>
+            <label class="mt-2 block text-caption text-fg-muted">
+              Body must NOT match (optional regex)
+              <input
+                v-model="healthBodyAbsent"
+                type="text"
+                placeholder="a login-form marker that would mean logged out"
+                aria-label="Body must not match"
+                class="mt-1 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+              />
+            </label>
+          </div>
         </section>
       </aside>
 

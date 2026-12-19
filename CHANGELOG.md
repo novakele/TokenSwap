@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Health check.** After each login, TokenSwap can send one request carrying the obtained token — exactly like your live traffic — and require a healthy response: a status (default any 2xx) and, optionally, a body that matches or does not match a regex. If the check fails, the login is treated as failed, so a token that does not actually work backs off through the same anti-lockout guard instead of being trusted and injected. Configure it in the **Health check** section; **Test run** reports *Session validated* when it passes.
+
 ## [0.1.3]
 
 - **OAuth2 / OpenID Connect discovery.** In the Login sequence section, paste an issuer or `.well-known` URL and press **Discover (OIDC)**. TokenSwap fetches the server's discovery document, reads its `token_endpoint`, and adds a ready-to-edit login step (a form POST to that endpoint with the right host/port/TLS and placeholder credentials) for you to fill in — no hand-typing the endpoint. It picks a `password` or `client_credentials` grant from what the server advertises; `authorization_code` is not auto-built because it needs a browser redirect (use the Browser-login section for that). Nothing is saved until you review and Save.
