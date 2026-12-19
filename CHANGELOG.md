@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0]
+
 - **Token inspector (decode beyond JWT).** In Test run, a *revealed* captured value now shows what it is — JWT, Base64URL, Base64, Hex, URL-encoded or plain text — with its decoded claims or text and its expiry. Proactive refresh reads an expiry from more than JWTs too: a SAML `NotOnOrAfter` or an `exp` / `expires_at` inside a decoded token, so TokenSwap can re-obtain before those expire, not only JWTs.
 - **Access check (multi-identity authorization testing).** In the Test run area, open **Access check**, paste a request, pick which profiles (identities) to replay it as — plus an optional unauthenticated baseline — and TokenSwap sends it once per identity with that profile's token injected, then compares the responses. Two different identities (or the baseline) getting a byte-identical success response is flagged as possible broken access control (IDOR / BOLA). Each identity's token is obtained through the normal anti-lockout guard; only status, length and a verdict are shown — never a response body.
 - **Live values (per-request CSRF / nonce).** A profile can scrape values from live *responses* (not the login) and inject the freshest into later requests — the common case where an app issues a fresh anti-CSRF token or nonce on each page that the next request must echo. Add them in the **Live values** section and reference them in a Replace target as `{{NAME}}`. They are host-scoped (ignoring the per-request path filter, since the value usually arrives on a different path) and are exempt from the login's capture check.
