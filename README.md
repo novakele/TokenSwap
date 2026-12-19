@@ -98,6 +98,13 @@ For a `Cookie` header, tick **Merge into the existing Cookie header** so your se
 
 If two profiles both cover a host, the one **first in the list** does the live injecting — not necessarily the one selected in the picker. TokenSwap warns you when scopes overlap.
 
+## Live values (per-request CSRF / nonce)
+
+Some apps issue a fresh anti-CSRF token or nonce in every page and expect the next request to echo it — a value the login sequence never sees. Add it under **Live values**: a capture rule (JSON path, regex or header) that TokenSwap runs against *live responses*, keeping the freshest value and injecting it into later requests when you reference it in a Replace target as `{{CSRF}}`.
+
+- Live values are scraped by host (they can arrive on a different path than the one you inject into, e.g. a `GET` form page issues the token the next `POST` needs), and they do not count toward the login's capture check — they come from live traffic, not the obtain.
+- The login still obtains your session token as usual; a live value is layered on top, so a profile can inject both a bearer token (from the login) and a per-page CSRF (from live responses).
+
 ## Refresh: when to obtain a new token
 
 Under **Refresh**, choose when TokenSwap obtains a fresh token:

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Live values (per-request CSRF / nonce).** A profile can scrape values from live *responses* (not the login) and inject the freshest into later requests — the common case where an app issues a fresh anti-CSRF token or nonce on each page that the next request must echo. Add them in the **Live values** section and reference them in a Replace target as `{{NAME}}`. They are host-scoped (ignoring the per-request path filter, since the value usually arrives on a different path) and are exempt from the login's capture check.
 - **Health check.** After each login, TokenSwap can send one request carrying the obtained token — exactly like your live traffic — and require a healthy response: a status (default any 2xx) and, optionally, a body that matches or does not match a regex. If the check fails, the login is treated as failed, so a token that does not actually work backs off through the same anti-lockout guard instead of being trusted and injected. Configure it in the **Health check** section; **Test run** reports *Session validated* when it passes.
 
 ## [0.1.3]

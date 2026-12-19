@@ -12,6 +12,7 @@ import {
   earliestJwtExpMs,
   emptyConfig,
   evaluateHealth,
+  extractToken,
   fetchDiscovery,
   freshGuardState,
   type GuardState,
@@ -37,6 +38,7 @@ import {
   type SequenceStep,
   setJsonField,
   shouldInvalidate,
+  type SimpleResponse,
   substituteVars,
   type TestRunResult,
   upsertCookie,
@@ -67,6 +69,68 @@ const cache = new Map<string, Cached>();
 
 /** In-flight logins, so concurrent requests share one token obtain. */
 const inflight = new Map<string, Promise<SequenceResult>>();
+
+/** The freshest value seen for each profile's live-capture rules, scraped from
+ * live responses and injected into later requests — a per-page CSRF token or
+ * nonce the login itself never sees. Keyed by profile id, then variable name. */
+const live = new Map<string, Record<string, string>>();
+
+/** The live Caido response shape the scraper needs (a structural subset). */
+interface LiveResponse {
+  getCode(): number;
+  getHeaders(): Record<string, string[]>;
+  getBody(): { toText(): string } | undefined;
+}
+
+/** Build the shared `SimpleResponse` from a live response so the same tested
+ * `extractToken` reads it. */
+function toSimpleResponse(response: LiveResponse): SimpleResponse {
+  const headers: Record<string, string[]> = {};
+  const lines: string[] = [];
+  for (const [name, values] of Object.entries(response.getHeaders())) {
+    headers[name.toLowerCase()] = values;
+    for (const v of values) lines.push(`${name}: ${v}`);
+  }
+  return {
+    status: response.getCode(),
+    headers,
+    rawHeaders: lines.join("\r\n"),
+    body: response.getBody()?.toText() ?? "",
+  };
+}
+
+/** Longest live-captured value kept (a fresh CSRF / nonce is short). */
+const LIVE_CAPTURE_MAX = 8 * 1024;
+
+/** Scrape each in-scope profile's live-capture rules from a response and keep
+ * the freshest value per name. Host-scoped only — it ignores the per-request
+ * path filter, because the value often arrives on a different path than the one
+ * we inject into (a GET form page issues the CSRF the next POST must echo). */
+function scrapeLive(host: string, response: LiveResponse): void {
+  const profiles = config.profiles.filter(
+    (p) =>
+      p.liveCaptures !== undefined &&
+      p.liveCaptures.length > 0 &&
+      scopeAllows(p.hosts, p.excludeHosts, host),
+  );
+  if (profiles.length === 0) return;
+  const parsed = toSimpleResponse(response);
+  for (const p of profiles) {
+    let bag: Record<string, string> | undefined;
+    for (const rule of p.liveCaptures ?? []) {
+      const value = extractToken(rule, parsed);
+      if (
+        value !== undefined &&
+        value !== "" &&
+        value.length <= LIVE_CAPTURE_MAX
+      ) {
+        bag ??= { ...(live.get(p.id) ?? {}) };
+        bag[rule.name] = value;
+      }
+    }
+    if (bag !== undefined) live.set(p.id, bag);
+  }
+}
 
 /** Live-traffic activity per profile, for the UI (never a secret). `seen` means
  * at least one request matched the profile — a positive sign the host is mapped
@@ -157,9 +221,13 @@ function capturedEnough(
   const names = new Set<string>();
   for (const t of profile.replace)
     for (const n of referencedVars(t.format)) names.add(n);
+  // Live-capture names come from live traffic, not the login, so the obtain
+  // must not wait for them.
+  const liveNames = new Set((profile.liveCaptures ?? []).map((r) => r.name));
   // Require every referenced variable, not just one: a partial capture would
   // inject an empty value, get rejected, and feed the re-obtain loop.
-  for (const n of names) if ((vars[n] ?? "") === "") return false;
+  for (const n of names)
+    if (!liveNames.has(n) && (vars[n] ?? "") === "") return false;
   return true;
 }
 
@@ -357,6 +425,7 @@ function getConfig(_sdk: SDK): Config {
 function resetProfileState(id: string): void {
   cache.delete(id);
   inflight.delete(id);
+  live.delete(id);
   guards.delete(id);
   activity.delete(id);
   injectionLog = injectionLog.filter((e) => e.profileId !== id);
@@ -476,11 +545,13 @@ async function testRun(
       if (sessionCookies > 0)
         preview = preview.replace(/\r\n\r\n/, `\r\nCookie: ${MASK}\r\n\r\n`);
     }
-    // Warn about replacements whose referenced value came back empty.
+    // Warn about replacements whose referenced value came back empty. Skip
+    // live-capture names: those arrive from live traffic, not this login.
     const empty = new Set<string>();
+    const liveNames = new Set((profile.liveCaptures ?? []).map((r) => r.name));
     for (const t of profile.replace)
       for (const n of referencedVars(t.format))
-        if ((vars[n] ?? "") === "") empty.add(n);
+        if (!liveNames.has(n) && (vars[n] ?? "") === "") empty.add(n);
     const warnings: string[] = [];
     if (empty.size > 0) {
       warnings.push(
@@ -638,7 +709,9 @@ export function init(sdk: SDK<API>) {
       // has tripped): pass the request through untouched rather than inject an
       // empty value.
       if (resolved === undefined) return undefined;
-      const vars = resolved.vars;
+      // Merge the freshest live-captured values over the obtained ones, so a
+      // per-request CSRF / nonce scraped from a recent response wins.
+      const vars = { ...resolved.vars, ...(live.get(profile.id) ?? {}) };
 
       for (const target of profile.replace) {
         const value = substituteVars(target.format, vars);
@@ -698,6 +771,9 @@ export function init(sdk: SDK<API>) {
   // with a 200). Read-only: it cannot change traffic.
   sdk.events.onInterceptResponse((_sdk, request, response) => {
     try {
+      // Live captures: scrape configured values from any in-scope response and
+      // keep the freshest, to inject into later requests (per-page CSRF/nonce).
+      scrapeLive(request.getHost(), response);
       // Use the same per-request filter as injection: a response on a path we
       // never inject into must not drop a token (e.g. a 401 on a public route).
       const profile = profileForRequest(

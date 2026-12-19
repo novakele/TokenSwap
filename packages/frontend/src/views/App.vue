@@ -626,6 +626,24 @@ function addTarget(): void {
 function removeTarget(i: number): void {
   active.value?.replace.splice(i, 1);
 }
+function addLiveCapture(): void {
+  if (!active.value) return;
+  if (active.value.liveCaptures === undefined) active.value.liveCaptures = [];
+  active.value.liveCaptures.push({
+    id: uid(),
+    name: "CSRF",
+    method: "regex",
+    pattern: 'name="csrf_token" value="([^"]+)"',
+    from: "body",
+  });
+}
+function removeLiveCapture(i: number): void {
+  if (!active.value?.liveCaptures) return;
+  active.value.liveCaptures.splice(i, 1);
+  if (active.value.liveCaptures.length === 0) {
+    active.value.liveCaptures = undefined;
+  }
+}
 
 async function runTest(): Promise<void> {
   if (!active.value) return;
@@ -1144,6 +1162,71 @@ async function onImportFile(event: Event): Promise<void> {
               Merge into the existing Cookie header (keep the request's other
               cookies)
             </label>
+          </div>
+        </section>
+
+        <section class="mb-6">
+          <div class="mb-2 flex items-center justify-between">
+            <h2 class="text-caption font-bold uppercase text-fg-muted">
+              Live values
+            </h2>
+            <button
+              class="text-caption text-fg-secondary"
+              @click="addLiveCapture"
+            >
+              + Add
+            </button>
+          </div>
+          <p class="mb-2 text-caption text-fg-muted">
+            Scrape a value from live responses (not the login) and inject the
+            freshest one into later requests — a per-page CSRF token or nonce
+            the app re-issues on each page. Reference it in a Replace target as
+            <span v-pre>{{ VARIABLE }}</span>.
+          </p>
+          <div
+            v-for="(r, i) in active.liveCaptures ?? []"
+            :key="r.id"
+            class="mb-3 rounded border border-line-subtle p-2"
+          >
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <Switch
+                v-model="r.method"
+                label="Capture method"
+                :options="methodOptions"
+              />
+              <button
+                class="text-caption text-fg-muted"
+                :aria-label="`Remove live value ${i}`"
+                @click="removeLiveCapture(i)"
+              >
+                ✕
+              </button>
+            </div>
+            <input
+              v-model="r.pattern"
+              aria-label="Live value pattern"
+              placeholder="Pattern"
+              type="text"
+              class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+            />
+            <div
+              v-if="r.method === 'regex'"
+              class="mb-2 flex items-center justify-between"
+            >
+              <span class="text-caption text-fg-muted">Read from</span>
+              <Switch
+                v-model="r.from"
+                label="Read from"
+                :options="fromOptions"
+              />
+            </div>
+            <input
+              v-model="r.name"
+              aria-label="Save as variable"
+              placeholder="VARIABLE"
+              type="text"
+              class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+            />
           </div>
         </section>
 
