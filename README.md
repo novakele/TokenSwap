@@ -102,6 +102,8 @@ If two profiles both cover a host, the one **first in the list** does the live i
 
 Some apps issue a fresh anti-CSRF token or nonce in every page and expect the next request to echo it — a value the login sequence never sees. Add it under **Live values**: a capture rule (JSON path, regex or header) that TokenSwap runs against *live responses*, keeping the freshest value and injecting it into later requests when you reference it in a Replace target as `{{CSRF}}`.
 
+![Adding a Live values rule that scrapes a per-page CSRF token, injected wherever a Replace target references the variable](images/livevalues.gif)
+
 - Live values are scraped by host (they can arrive on a different path than the one you inject into, e.g. a `GET` form page issues the token the next `POST` needs), and they do not count toward the login's capture check — they come from live traffic, not the obtain.
 - The login still obtains your session token as usual; a live value is layered on top, so a profile can inject both a bearer token (from the login) and a per-page CSRF (from live responses).
 
@@ -124,6 +126,8 @@ Make the body regex specific: match the error envelope (e.g. `"code":\s*"UNAUTHE
 ## Health check
 
 A captured token is not proof the session works. Turn on **Health check** to send one request right after each login — carrying the token, exactly like your live traffic — and require a healthy response before TokenSwap trusts it.
+
+![Enabling the health check, then a Test run that sends it with the token and reports the session validated](images/health.gif)
 
 - Give it a request (for example `GET /api/me`) and, optionally, the status codes that count as healthy (default: any `2xx`) and a regex the body **must match** (a marker that proves you are logged in) or **must not match** (a login-form marker that would mean the session is not really authenticated).
 - If the check fails, the login counts as failed: TokenSwap backs off through the same guard below instead of injecting a token that does not work, and the status line shows why.
@@ -231,6 +235,8 @@ Use **Export** to download all your profiles as a JSON file, and **Import** to l
 
 **Run** sends the login sequence once and shows which value was captured and the request it would inject into — so you can confirm the rule before relying on it. Secrets are hidden by default; switch **Show tokens** to reveal them. A revealed value is also **decoded** — TokenSwap labels it (JWT, Base64URL, Base64, Hex, URL-encoded or plain), shows its expiry, and expands to the decoded claims or text — so you can see what you captured without reaching for another tool.
 
+![Revealing a captured token and the inspector labelling it JWT, showing its expiry, and expanding the decoded claims](images/inspect.gif)
+
 ![A test run: the captured token stays masked and is shown injected into a sample request](images/testrun.gif)
 
 **Try rules against a sample response** — expand this panel and paste a raw HTTP response to see what each extraction rule would capture (masked) and whether your refresh rules would drop the token, all without sending a login. Useful for tuning a rule against a response you already have.
@@ -240,6 +246,8 @@ Use **Export** to download all your profiles as a JSON file, and **Import** to l
 ## Access check (test for broken access control)
 
 Updating and re-authenticating several users by hand to test one endpoint is tedious. Open **Access check** (below Test run), paste a request, and pick which profiles to replay it as — each is a logged-in identity, so you can add an admin, a regular user and a second user as separate profiles. Add the **Unauthenticated** baseline too.
+
+![Running an access check across two identities and an unauthenticated baseline, flagging a same verdict as broken access control](images/accesscheck.gif)
 
 TokenSwap sends the request once per identity, injecting that profile's token (obtained through the same anti-lockout guard as live traffic), and compares the responses:
 

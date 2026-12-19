@@ -44,6 +44,27 @@ const server = http.createServer((req, res) => {
         const ok = req.headers.authorization === `Bearer ${DEMO.accessToken}`;
         return json(res, ok ? 200 : 401, ok ? { orders: [{ id: 1012, total: 42.5 }] } : { error: "unauthorized" });
       }
+      // --- Endpoints for the 0.2-feature GIFs (profiles are imported, not
+      // Detect-ed, so these need no seeded history). ---
+      // Token inspector: a login that hands out a JWT carrying an `exp`.
+      if (req.method === "POST" && url === "/auth/token-exp")
+        return json(res, 200, { data: { accessToken: DEMO.jwtExp } });
+      // A second identity's login, for the access check (a different token).
+      if (req.method === "POST" && url === "/auth/login-bob")
+        return json(res, 200, { data: { accessToken: DEMO.accessTokenBob } });
+      // Health check target (the default check request is GET /api/me): 200 only
+      // when the obtained bearer is injected.
+      if (req.method === "GET" && url === "/api/me") {
+        const ok = req.headers.authorization === `Bearer ${DEMO.accessToken}`;
+        return json(res, ok ? 200 : 401, ok ? { user: DEMO.email, status: "active" } : { error: "unauthorized" });
+      }
+      // Access-check target: identical content for either valid identity, 401
+      // without one — the broken-access-control (IDOR/BOLA) demo.
+      if (req.method === "GET" && url === "/api/orders/1") {
+        const auth = req.headers.authorization ?? "";
+        const ok = auth === `Bearer ${DEMO.accessToken}` || auth === `Bearer ${DEMO.accessTokenBob}`;
+        return json(res, ok ? 200 : 401, ok ? { order: { id: 1, item: "Desk lamp", total: 42.5, status: "shipped" } } : { error: "unauthorized" });
+      }
     }
     // OAuth2 / OIDC provider (Keycloak shape): a discovery document and a token
     // endpoint, so the "Discover (OIDC)" button has something real to read.

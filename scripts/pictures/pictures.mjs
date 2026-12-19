@@ -4,7 +4,14 @@
  *
  *   CAIDO=http://127.0.0.1:8060 OUT=./out xvfb-run -a node pictures.mjs [names...]
  *
- * Name one or more of: detect, discover, profile, testrun. With no names, all.
+ * Name one or more of: detect, discover, profile, testrun, health, livevalues,
+ * accesscheck, inspect. With no names, all.
+ *
+ * detect / discover / profile / testrun drive the Detect-seeded flow. The four
+ * 0.2-feature clips (health, livevalues, accesscheck, inspect) instead *import*
+ * a ready profile (the import file carries made-up hosts and the login steps the
+ * demo upstream answers), so each is self-contained and order-independent — it
+ * needs only prepare.mjs's DNS rewrites + installed plugin, not seeded history.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +24,7 @@ import {
   still,
   unmark,
 } from "caido-pictures";
+import { DEMO } from "./demo-data.mjs";
 
 const OUT = path.resolve(process.env.OUT ?? "out");
 fs.mkdirSync(OUT, { recursive: true });
@@ -27,6 +35,50 @@ const wanted = (name) => want.length === 0 || want.includes(name);
 async function markHeading(page, name, n) {
   const h = page.getByRole("heading", { name });
   if ((await h.count()) && (await h.first().isVisible())) await mark(page, h.first(), n);
+}
+
+const rid = (p) => `${p}-${Math.random().toString(36).slice(2, 10)}`;
+
+/**
+ * A ready JWT-bearer profile for the import-based 0.2 clips: one login step that
+ * the demo upstream answers, a JSON-path extract, and a Bearer-header Replace.
+ * `csrf` adds a second Replace target referencing {{CSRF}} (for Live values).
+ */
+function jwtProfile({ name, loginPath, csrf = false }) {
+  const body = `{"email":"${DEMO.email}","password":"${DEMO.password}"}`;
+  const raw =
+    `POST ${loginPath} HTTP/1.1\r\n` +
+    `Host: api.shop.test\r\n` +
+    `Content-Type: application/json\r\n` +
+    `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n` +
+    body;
+  const replace = [
+    { location: "header", name: "Authorization", format: "Bearer {{ACCESS_TOKEN}}" },
+  ];
+  if (csrf)
+    replace.push({ location: "header", name: "X-CSRF-Token", format: "{{CSRF}}" });
+  return {
+    id: rid("pf"),
+    name,
+    hosts: ["api.shop.test"],
+    sequence: [
+      { id: rid("st"), name: "Login", host: "api.shop.test", port: 80, tls: false, raw },
+    ],
+    rules: [
+      { id: rid("rl"), name: "ACCESS_TOKEN", method: "json", pattern: "$.data.accessToken", from: "body" },
+    ],
+    replace,
+    refresh: { mode: "missing" },
+  };
+}
+
+/** Import an export file of profiles via the hidden file input (replaces the
+ * store), then wait for the persist + re-render and the toast to fade. */
+async function importProfiles(page, profiles) {
+  const file = path.join(OUT, "import.json");
+  fs.writeFileSync(file, JSON.stringify({ format: "tokenswap", version: 1, profiles }, null, 2));
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.waitForTimeout(1800);
 }
 
 const { context, page, go } = await openCaido();
@@ -193,6 +245,148 @@ if (wanted("testrun")) {
     await rec.stop({ width: 1000 });
   } catch (e) {
     console.log("testrun.gif FAILED:", e.message);
+  }
+}
+
+if (wanted("health")) {
+  try {
+    await importProfiles(page, [
+      jwtProfile({ name: "Shop API", loginPath: "/auth/login" }),
+    ]);
+    const rec = recorder(page, path.join(OUT, "health.gif"));
+    await rec.start();
+    await rec.caption("1 · A captured token isn't proof the session works");
+    const group = page.getByRole("group", { name: "Enable health check" });
+    await group.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await click(page, group.getByRole("button", { name: "On" }));
+    await page.waitForTimeout(500);
+    await rec.caption("2 · Send one request carrying the token after each login");
+    // The default check is GET /api/me on 443/TLS; point it at the demo upstream.
+    await page.getByLabel("Health check port").fill("80");
+    const tls = page.getByLabel("Health check TLS");
+    if (await tls.isChecked()) await tls.uncheck();
+    await page.waitForTimeout(400);
+    await rec.caption("3 · Test run sends it and checks the response");
+    await click(page, page.getByRole("button", { name: "Run", exact: true }));
+    await page.getByText("Session validated").waitFor({ timeout: 20000 });
+    await page.waitForTimeout(900);
+    await rec.caption('4 · "Session validated" — the token really works');
+    await page.waitForTimeout(1000);
+    await rec.caption("");
+    await rec.stop({ width: 1000 });
+  } catch (e) {
+    console.log("health.gif FAILED:", e.message);
+  }
+}
+
+if (wanted("livevalues")) {
+  try {
+    await importProfiles(page, [
+      jwtProfile({ name: "Shop API", loginPath: "/auth/login", csrf: true }),
+    ]);
+    const rec = recorder(page, path.join(OUT, "livevalues.gif"));
+    await rec.start();
+    await rec.caption("1 · Some apps issue a fresh CSRF token on every page");
+    const liveSection = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Live values" }) });
+    await liveSection.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await rec.caption("2 · Add a Live values rule to scrape it from responses");
+    await click(page, liveSection.getByRole("button", { name: "+ Add" }));
+    await page.waitForTimeout(700);
+    await rec.caption("3 · It keeps the freshest value per host automatically");
+    await liveSection.getByLabel("Live value pattern").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(900);
+    await rec.caption("4 · Inject it wherever Replace references {{CSRF}}");
+    const replaceSection = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Replace" }) });
+    await replaceSection.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(1100);
+    await rec.caption("");
+    await rec.stop({ width: 1000 });
+  } catch (e) {
+    console.log("livevalues.gif FAILED:", e.message);
+  }
+}
+
+if (wanted("accesscheck")) {
+  try {
+    await importProfiles(page, [
+      jwtProfile({ name: "Alex (admin)", loginPath: "/auth/login" }),
+      jwtProfile({ name: "Bob (analyst)", loginPath: "/auth/login-bob" }),
+    ]);
+    const rec = recorder(page, path.join(OUT, "accesscheck.gif"));
+    await rec.start();
+    await rec.caption("1 · Replay one request as several logged-in identities");
+    const summary = page.getByText("replay one request as each identity", {
+      exact: false,
+    });
+    await summary.scrollIntoViewIfNeeded();
+    await click(page, summary);
+    await page.waitForTimeout(500);
+    // The default request is GET /api/orders/1; point it at the demo upstream.
+    await page.getByLabel("Access check port").fill("80");
+    const mtls = page.getByLabel("Access check TLS");
+    if (await mtls.isChecked()) await mtls.uncheck();
+    await page.waitForTimeout(300);
+    await rec.caption("2 · Pick each identity, plus the Unauthenticated baseline");
+    await page.getByLabel("Test as Alex (admin)").check();
+    await page.getByLabel("Test as Bob (analyst)").check();
+    await page.waitForTimeout(400);
+    await rec.caption("3 · Run — each replays it with that identity's token");
+    await click(page, page.getByRole("button", { name: "Run access check" }));
+    await page
+      .getByText("identical across identities", { exact: false })
+      .waitFor({ timeout: 30000 });
+    // Bring the whole results table into the frame: the table is the last thing
+    // in the scrollable right panel, so scroll that panel to the bottom — all
+    // three rows (two "same", the "denied" baseline) then show together.
+    await page.evaluate(() => {
+      const t = document.querySelector("table");
+      const box = t?.closest(".overflow-auto");
+      if (box) box.scrollTop = box.scrollHeight;
+    });
+    await page.waitForTimeout(900);
+    await rec.caption('4 · "same" = both see identical data — broken access control');
+    await page.waitForTimeout(1500);
+    await rec.caption("");
+    await rec.stop({ width: 1000 });
+  } catch (e) {
+    console.log("accesscheck.gif FAILED:", e.message);
+  }
+}
+
+if (wanted("inspect")) {
+  try {
+    await importProfiles(page, [
+      jwtProfile({ name: "Shop API", loginPath: "/auth/token-exp" }),
+    ]);
+    const rec = recorder(page, path.join(OUT, "inspect.gif"));
+    await rec.start();
+    await rec.caption("1 · Run the login and capture the token");
+    await click(page, page.getByRole("button", { name: "Run", exact: true }));
+    await page.getByText("Injected into request").waitFor({ timeout: 20000 });
+    await page.waitForTimeout(800);
+    await rec.caption("2 · Turn Show tokens on to reveal it");
+    const show = page.getByRole("group", { name: "Show tokens" });
+    await click(page, show.getByRole("button", { name: "Shown" }));
+    await click(page, page.getByRole("button", { name: "Run", exact: true }));
+    await page.getByText("Injected into request").waitFor({ timeout: 20000 });
+    await page.waitForTimeout(800);
+    await rec.caption("3 · TokenSwap decodes it — kind, claims and expiry");
+    const dec = page.getByText("Decoded", { exact: true }).first();
+    await dec.scrollIntoViewIfNeeded();
+    await click(page, dec);
+    await page.waitForTimeout(1000);
+    await rec.caption('Kind "JWT", the claims, and when it expires');
+    await page.waitForTimeout(1100);
+    await rec.caption("");
+    await rec.stop({ width: 1000 });
+  } catch (e) {
+    console.log("inspect.gif FAILED:", e.message);
   }
 }
 
