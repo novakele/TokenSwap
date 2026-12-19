@@ -15,6 +15,7 @@ import {
   hostMatches,
   isCookieMerge,
   LOGIN_TIMEOUT_MS,
+  MASK,
   parseResponse,
   type Profile,
   type ProfileRuntime,
@@ -23,6 +24,7 @@ import {
   referencedVars,
   requestMatches,
   runSequence,
+  safeError,
   type Send,
   setJsonField,
   shouldInvalidate,
@@ -65,16 +67,6 @@ function guardOf(id: string): GuardState {
     guards.set(id, g);
   }
   return g;
-}
-
-/** A fixed, non-sensitive message for a login error. Never echoes the raw error
- * text, which can embed the login request (credentials) or response (token). */
-function safeError(err: unknown): string {
-  const m = err instanceof Error ? err.message : String(err);
-  if (m.includes("captured no value"))
-    return "the login ran but captured no token";
-  if (m.includes("timed out")) return "the login request timed out";
-  return "the login request failed";
 }
 
 /** Reject `p` if it has not settled within `ms`. */
@@ -135,8 +127,6 @@ function capturedEnough(
   for (const n of names) if ((vars[n] ?? "") === "") return false;
   return true;
 }
-
-const MASK = "\u2022".repeat(8);
 
 /** A Send backed by Caido. `plugins: false` stops it re-triggering us. */
 function makeSend(sdk: SDK): Send {
