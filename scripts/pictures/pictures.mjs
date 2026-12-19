@@ -43,9 +43,11 @@ if (wanted("detect")) {
     await rec.caption("1 · Point TokenSwap at your target");
     const hosts = page.locator("#ts-hosts");
     await click(page, hosts);
-    await hosts.fill("");
-    await hosts.pressSequentially("api.shop.test, shop.test", { delay: 35 });
-    await page.waitForTimeout(400);
+    // fill() atomically, not pressSequentially: per-keystroke re-renders
+    // intermittently drop the ", " and the scan then runs on one bogus host
+    // ("api.shop.testshop.test") and finds nothing — the old Detect flakiness.
+    await hosts.fill("api.shop.test, shop.test");
+    await page.waitForTimeout(500);
     await rec.caption("2 · Detect the login from traffic you captured");
     await click(page, page.getByRole("button", { name: "Detect from history" }));
     // The first scan is cold and can take a while; later steps are warm.
