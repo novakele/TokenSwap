@@ -30,3 +30,10 @@ First version.
 - A user regex (extract or invalidWhen) is compiled once and reused, and an invalid pattern is ignored instead of throwing; the editor warns when a pattern nests quantifiers (a `(a+)+`-style ReDoS shape) and could be slow.
 - Any unexpected error while injecting now passes the request through unchanged instead of disrupting it.
 - Runs on Caido's `onUpstream` hook; obtains tokens with `sdk.requests.send({ plugins: false })` so it never re-triggers itself.
+- **Scope filter**: within a profile's hosts, you can narrow injection to certain **methods** and/or **path prefixes** (e.g. only `GET`/`POST` on paths under `/api/`), so the token goes only where it is needed. A response on a path you never inject into also never drops the token.
+- **More refresh signals**: besides 401/403 and the body regex, a profile can re-obtain on **extra status codes** you list (e.g. `419`/`440`) or whenever a response carries a **`WWW-Authenticate`** header.
+- **Proactive JWT refresh**: for a JWT, TokenSwap can re-obtain shortly before the token's own `exp` (a configurable number of seconds) rather than waiting for a 401. (Very short-lived JWTs are better served by the reactive 401 rule, since refreshing faster than the safety ceiling allows will stop the profile.)
+- **Mapping status**: the host note turns green once a request has actually matched the profile, confirming the host is mapped in Upstream Plugins and traffic is flowing — and otherwise reminds you to map it.
+- **Recent injections**: a live list of where and when a token was injected (method, path, profile), newest first. It never shows a captured value.
+- **Dry-run against a sample response**: paste a raw response to see what each extraction rule would capture (masked) and whether the refresh rules would drop the token — without sending a login.
+- The anti-lockout logic (backoff, breaker, obtain ceiling) is now a pure, exhaustively unit-tested module, so its guarantees are checked on every build rather than only on a live rig.

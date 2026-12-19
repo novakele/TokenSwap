@@ -68,8 +68,9 @@ The settings panel has five parts — scope (1), login sequence (2), extract (3)
 On the TokenSwap page:
 
 1. **Profile → Name**: a label for this profile.
-2. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`. A `*.example.com` entry matches every subdomain (but not the bare domain). Map the same hosts in **Settings → Upstream Plugins** too.
-3. **Login sequence**: paste the raw request that obtains the token, and set its **host**, **port** and **TLS** — these decide where the request is actually sent. Add more steps with **+ Add step**. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
+2. **Scope → Apply to hosts**: the host(s) this profile is for, e.g. `api.shop.test`. A `*.example.com` entry matches every subdomain (but not the bare domain). Map the same hosts in **Settings → Upstream Plugins** too. The host note turns green once a request has actually matched, confirming the mapping is in place and traffic is flowing.
+3. **Scope filter** (optional): narrow injection within those hosts to certain **methods** (e.g. `GET, POST`) and/or **path prefixes** (e.g. `/api/, /v2/`), so the token goes only where it is needed. Leave blank to inject on every request. A response on a path you never inject into also never drops the token.
+4. **Login sequence**: paste the raw request that obtains the token, and set its **host**, **port** and **TLS** — these decide where the request is actually sent. Add more steps with **+ Add step**. Use `{{VAR}}` anywhere to insert a value captured by an extraction rule (useful for a refresh call that needs a refresh token from the login step).
 
 ## Extract: capture a token
 
@@ -101,9 +102,12 @@ Under **Refresh**, choose when TokenSwap obtains a fresh token:
 - **When missing** — obtain one the first time, then reuse it.
 - **On interval** — re-obtain every *n* minutes. Time-based, so it works even for APIs that never signal an expired token in a way the two options below can see.
 - **Re-obtain on 401/403** — also drop the cached token when the host rejects a request with one of those status codes, so the next request obtains a new one.
+- **Also re-obtain on status codes** — a list of extra codes that mean the same thing for your target, e.g. `419, 440` for session-expired variants.
+- **Re-obtain on `WWW-Authenticate`** — drop the token whenever a response carries that header (the server is challenging for fresh credentials).
 - **Re-obtain when the response body matches** — a regex for APIs that soft-fail with a `200` and put the error in the body. GraphQL is the common case: an expired token comes back as `200 OK` with `"code":"UNAUTHENTICATED"` in the JSON, which the status check above would miss. Set this to e.g. `UNAUTHENTICATED` and TokenSwap drops the cached token on a match.
+- **Refresh a JWT before it expires** — for a JWT, TokenSwap reads the token's own `exp` and re-obtains a configurable number of seconds (default 30) before it expires, instead of waiting for a failure. This is the one proactive option besides the interval. (A JWT that lives less than a minute or two is better left to the reactive 401 rule: refreshing faster than the safety ceiling allows would stop the profile.)
 
-The last two are reactive: the response that reveals the stale token still fails, and the *next* request obtains a fresh one. **On interval** is the only one that refreshes before anything fails, and it fires lazily — on the first request after the interval has elapsed, not on a background clock.
+The reactive options (everything but the interval and the JWT one) let the response that reveals the stale token fail once, and the *next* request obtains a fresh one. The interval fires lazily — on the first request after the interval has elapsed, not on a background clock.
 
 Make the body regex specific: match the error envelope (e.g. `"code":\s*"UNAUTHENTICATED"`), not a bare word that could appear in a normal response. Note that a GraphQL *partial success* returns `200` with both `data` and `errors`, so an over-broad regex can re-login on a response that was mostly fine. The scan looks only at text responses and the first 64 KB. Keep the pattern simple: a pattern that nests quantifiers (like `(a+)+`) can be very slow on large responses, and TokenSwap shows a warning next to such a pattern — prefer a plain, anchored match.
 
@@ -163,6 +167,10 @@ Use **Export** to download all your profiles as a JSON file, and **Import** to l
 **Run** sends the login sequence once and shows which value was captured and the request it would inject into — so you can confirm the rule before relying on it. Secrets are hidden by default; switch **Show tokens** to reveal them.
 
 ![A test run: the captured token stays masked and is shown injected into a sample request](images/testrun.gif)
+
+**Try rules against a sample response** — expand this panel and paste a raw HTTP response to see what each extraction rule would capture (masked) and whether your refresh rules would drop the token, all without sending a login. Useful for tuning a rule against a response you already have.
+
+**Recent injections** — once traffic is flowing, the panel lists where and when a token was last injected (method, path, profile), newest first. It never shows a captured value, so it is safe to glance at while you work.
 
 ## Secrets are redacted
 
