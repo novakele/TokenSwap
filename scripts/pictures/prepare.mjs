@@ -9,7 +9,7 @@
  *   caido-cli --listen 127.0.0.1:8060 --allow-guests --no-sync --no-open --data-path <empty dir>
  * then: CAIDO=http://127.0.0.1:8060 node prepare.mjs
  */
-import { installPlugin, routeHost, sendThroughProxy, useNewProject } from "caido-pictures";
+import { graphql, installPlugin, routeHost, sendThroughProxy, useNewProject } from "caido-pictures";
 import { DEMO } from "./demo-data.mjs";
 
 const ZIP = process.env.PLUGIN_ZIP ?? "/home/debian/tokenswap_plugin_package.zip";
@@ -31,6 +31,27 @@ try {
 await routeHost("api.shop.test", "127.0.0.1");
 await routeHost("shop.test", "127.0.0.1");
 console.log("dns rewrites set");
+
+// A Caido scope, so the Scope section's "Hosts from" dropdown (reuse a Caido
+// scope instead of typing hosts) appears in the shots. Idempotent across re-runs.
+try {
+  const existing = await graphql(`query { scopes { id name } }`);
+  const names = (existing.scopes ?? []).map((s) => s.name);
+  if (!names.includes("Shop staging")) {
+    const r = await graphql(
+      `mutation ($input: CreateScopeInput!) {
+         createScope(input: $input) { scope { id name } error { __typename } }
+       }`,
+      { input: { name: "Shop staging", allowlist: ["*.shop.test"], denylist: ["cdn.shop.test"] } },
+    );
+    const s = r.createScope?.scope;
+    console.log(s ? `scope created: ${s.name}` : `scope create error: ${JSON.stringify(r.createScope?.error)}`);
+  } else {
+    console.log("scope already present: Shop staging");
+  }
+} catch (e) {
+  console.log(`scope create skipped: ${e.message}`);
+}
 
 // JWT flow: login hands out a bearer token, then it is reused on an API call.
 await sendThroughProxy({

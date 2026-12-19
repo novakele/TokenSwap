@@ -174,6 +174,18 @@ function coerceProfile(value: unknown, i: number): Profile {
   if (value.followRedirects === true) profile.followRedirects = true;
   if (value.replaySessionCookies === true) profile.replaySessionCookies = true;
 
+  // Host exclusions + optional link to a Caido scope (resolved by the frontend).
+  if (Array.isArray(value.excludeHosts)) {
+    const ex = value.excludeHosts
+      .filter((h): h is string => typeof h === "string")
+      .map((h) => h.trim())
+      .filter((h) => h !== "");
+    if (ex.length > 0) profile.excludeHosts = [...new Set(ex)];
+  }
+  if (typeof value.scopeId === "string" && value.scopeId !== "")
+    profile.scopeId = value.scopeId;
+  if (value.scopeFollowCurrent === true) profile.scopeFollowCurrent = true;
+
   return profile;
 }
 

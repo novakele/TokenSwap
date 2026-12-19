@@ -2,11 +2,31 @@
 
 import type { RequestMatch } from "./types";
 
+/** Compiled globs, cached so onUpstream doesn't recompile per request. */
+const globCache = new Map<string, RegExp>();
+
+/** Turn a Caido-style host glob (`*` = any run of characters) into an anchored,
+ * case-insensitive RegExp. Every other character is matched literally. */
+function globToRegExp(glob: string): RegExp {
+  let re = globCache.get(glob);
+  if (re === undefined) {
+    const body = glob.replace(/[.*+?^${}()|[\]\\]/g, (c) =>
+      c === "*" ? ".*" : "\\" + c,
+    );
+    re = new RegExp("^" + body + "$");
+    globCache.set(glob, re);
+  }
+  return re;
+}
+
 /**
- * Does any entry in a profile's scope match this host? Entries are matched
- * case-insensitively. An entry may be exact (`api.shop.test`) or a leading
- * wildcard (`*.shop.test`), which matches any single-or-multi label subdomain
- * (`api.shop.test`, `a.b.shop.test`) but not the bare domain (`shop.test`).
+ * Does any entry in a scope list match this host? Entries are matched
+ * case-insensitively, in the same syntax Caido scopes use:
+ * - exact — `api.shop.test`;
+ * - subdomain wildcard — `*.shop.test`, which matches any sub-label host
+ *   (`api.shop.test`, `a.b.shop.test`) but not the bare domain (`shop.test`);
+ * - general glob — any other entry containing `*` (`*shop.test`, `api.*`, `*`),
+ *   where `*` stands for any run of characters.
  */
 export function hostMatches(scope: readonly string[], host: string): boolean {
   const h = host.trim().toLowerCase();
@@ -18,8 +38,26 @@ export function hostMatches(scope: readonly string[], host: string): boolean {
       const suffix = s.slice(1); // ".shop.test"
       return h.length > suffix.length && h.endsWith(suffix);
     }
+    if (s.includes("*")) return globToRegExp(s).test(h);
     return h === s;
   });
+}
+
+/**
+ * Apply a profile's full host scope to a host: the host must match an `allow`
+ * entry and no `deny` entry (a deny wins, mirroring how Caido's allowlist /
+ * denylist combine). `deny` is the profile's `excludeHosts`.
+ */
+export function scopeAllows(
+  allow: readonly string[],
+  deny: readonly string[] | undefined,
+  host: string,
+): boolean {
+  if (!hostMatches(allow, host)) return false;
+  if (deny !== undefined && deny.length > 0 && hostMatches(deny, host)) {
+    return false;
+  }
+  return true;
 }
 
 /**

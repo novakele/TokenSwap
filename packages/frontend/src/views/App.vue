@@ -38,6 +38,16 @@ const runtime = ref<Record<string, ProfileRuntime>>({});
 const injectionLog = ref<InjectionEvent[]>([]);
 const sampleResponse = ref("");
 
+/** A Caido scope, normalised (branded ID → plain string) for our own use. */
+interface CaidoScope {
+  id: string;
+  name: string;
+  allowlist: string[];
+  denylist: string[];
+}
+const caidoScopes = ref<CaidoScope[]>([]);
+const currentScopeId = ref<string | undefined>(undefined);
+
 const methodOptions = [
   { id: "regex", label: "Regex" },
   { id: "json", label: "JSON path" },
@@ -310,7 +320,115 @@ const scopeOverlap = computed<string[]>(() => {
   return names;
 });
 
+// --- Caido scope reuse -----------------------------------------------------
+// A profile can draw its hosts from a Caido scope instead of typing them:
+// either a specific named scope (`scopeId`) or whichever scope is currently
+// selected in Caido (`scopeFollowCurrent`). The backend never sees scopes — we
+// resolve the chosen scope's allow/deny lists into the profile's host lists
+// here and push them like any other config change.
+
+function loadCaidoScopes(): void {
+  try {
+    caidoScopes.value = sdk.scopes.getScopes().map((s) => ({
+      id: String(s.id),
+      name: s.name,
+      allowlist: [...s.allowlist],
+      denylist: [...s.denylist],
+    }));
+    const cur = sdk.scopes.getCurrentScope();
+    currentScopeId.value = cur ? String(cur.id) : undefined;
+  } catch {
+    // Scopes API unavailable (older host): leave manual entry as the only mode.
+    caidoScopes.value = [];
+    currentScopeId.value = undefined;
+  }
+}
+
+function dedupeHosts(list: string[]): string[] {
+  return [...new Set(list.map((h) => h.trim()).filter((h) => h !== ""))];
+}
+
+/** The Caido scope a profile is linked to, if any and still present. */
+function scopeFor(p: Profile): CaidoScope | undefined {
+  if (p.scopeFollowCurrent === true)
+    return caidoScopes.value.find((s) => s.id === currentScopeId.value);
+  if (p.scopeId !== undefined)
+    return caidoScopes.value.find((s) => s.id === p.scopeId);
+  return undefined;
+}
+
+/** Copy a linked scope's allow/deny lists into the profile's host lists. If the
+ * scope can't be resolved (deleted, or none selected) the hosts are left as
+ * they were, so a transient gap never silently empties a profile's scope. */
+function resolveScopeInto(p: Profile): void {
+  if (p.scopeFollowCurrent !== true && p.scopeId === undefined) return;
+  const s = scopeFor(p);
+  if (s === undefined) return;
+  p.hosts = dedupeHosts(s.allowlist);
+  const deny = dedupeHosts(s.denylist);
+  if (deny.length > 0) p.excludeHosts = deny;
+  else delete p.excludeHosts;
+}
+
+function resolveLinkedScopes(): void {
+  for (const p of store.value) resolveScopeInto(p);
+}
+
+const scopeIsLinked = computed<boolean>(
+  () =>
+    active.value?.scopeFollowCurrent === true ||
+    active.value?.scopeId !== undefined,
+);
+
+/** Selector value: "manual", "current", or a scope id. */
+const scopeMode = computed<string>({
+  get: () => {
+    const p = active.value;
+    if (!p) return "manual";
+    if (p.scopeFollowCurrent === true) return "current";
+    if (p.scopeId !== undefined) return p.scopeId;
+    return "manual";
+  },
+  set: (mode) => {
+    const p = active.value;
+    if (!p) return;
+    if (mode === "manual") {
+      delete p.scopeFollowCurrent;
+      delete p.scopeId;
+    } else if (mode === "current") {
+      p.scopeFollowCurrent = true;
+      delete p.scopeId;
+      resolveScopeInto(p);
+    } else {
+      p.scopeId = mode;
+      delete p.scopeFollowCurrent;
+      resolveScopeInto(p);
+    }
+    void persist();
+  },
+});
+
+/** Name of Caido's currently selected scope (for the "Active scope" option). */
+const currentScopeName = computed<string | undefined>(
+  () => caidoScopes.value.find((s) => s.id === currentScopeId.value)?.name,
+);
+
+/** Name of the scope the active profile is linked to (for the hint line). */
+const linkedScopeName = computed<string | undefined>(() => {
+  const p = active.value;
+  if (!p) return undefined;
+  const s = scopeFor(p);
+  if (s !== undefined) return s.name;
+  if (p.scopeFollowCurrent === true) return undefined; // no active scope
+  return "(deleted scope)";
+});
+
+const excludeText = computed<string>(
+  () => active.value?.excludeHosts?.join(", ") ?? "",
+);
+
 let runtimeTimer: number | undefined;
+let scopeHandle: { stop: () => void } | undefined;
 async function refreshRuntime(): Promise<void> {
   try {
     runtime.value = await sdk.backend.getRuntime();
@@ -342,18 +460,43 @@ onMounted(async () => {
     const backend = await sdk.backend.getConfig();
     loaded =
       backend.profiles.length > 0 ? backend : { profiles: [blankProfile()] };
-  } else {
-    // Storage is the source of truth: push it to the backend.
-    await sdk.backend.saveConfig(loaded);
   }
   store.value = loaded.profiles.map(normalize);
   activeId.value = store.value[0]?.id ?? "";
+
+  // Resolve any scope-linked profiles against Caido's current scopes before the
+  // backend starts matching traffic, then keep them in sync as the user
+  // switches scopes.
+  loadCaidoScopes();
+  resolveLinkedScopes();
+  if (
+    store.value.some(
+      (p) => p.scopeFollowCurrent === true || p.scopeId !== undefined,
+    )
+  ) {
+    await persist();
+  } else {
+    await sdk.backend.saveConfig(plainConfig());
+  }
+  try {
+    scopeHandle = sdk.scopes.onCurrentScopeChange((event) => {
+      currentScopeId.value =
+        event.scopeId !== undefined ? String(event.scopeId) : undefined;
+      loadCaidoScopes();
+      resolveLinkedScopes();
+      void persist();
+    });
+  } catch {
+    // No scopes API: nothing to subscribe to.
+  }
+
   await refreshRuntime();
   runtimeTimer = window.setInterval(() => void refreshRuntime(), 4000);
 });
 
 onUnmounted(() => {
   if (runtimeTimer !== undefined) window.clearInterval(runtimeTimer);
+  scopeHandle?.stop();
 });
 
 async function save(): Promise<void> {
@@ -559,6 +702,28 @@ async function onImportFile(event: Event): Promise<void> {
           <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
             Scope
           </h2>
+          <label
+            v-if="caidoScopes.length > 0"
+            for="ts-scope-src"
+            class="mb-1 block text-caption text-fg-muted"
+            >Hosts from</label
+          >
+          <select
+            v-if="caidoScopes.length > 0"
+            id="ts-scope-src"
+            v-model="scopeMode"
+            class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1"
+          >
+            <option value="manual">Enter hosts manually</option>
+            <option value="current">
+              Active Caido scope{{
+                currentScopeName ? " — " + currentScopeName : " (none selected)"
+              }}
+            </option>
+            <option v-for="s in caidoScopes" :key="s.id" :value="s.id">
+              Caido scope: {{ s.name }}
+            </option>
+          </select>
           <label for="ts-hosts" class="mb-1 block text-caption text-fg-muted"
             >Apply to hosts</label
           >
@@ -566,8 +731,33 @@ async function onImportFile(event: Event): Promise<void> {
             id="ts-hosts"
             v-model="hostsText"
             type="text"
-            class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1"
+            :readonly="scopeIsLinked"
+            :class="[
+              'w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1',
+              scopeIsLinked ? 'text-fg-muted opacity-70' : '',
+            ]"
           />
+          <p v-if="excludeText !== ''" class="mt-1 text-caption text-fg-muted">
+            Excluded: <span class="font-mono">{{ excludeText }}</span>
+          </p>
+          <p v-if="scopeIsLinked" class="mt-1 text-caption text-fg-subtle">
+            <template v-if="active?.scopeFollowCurrent">
+              <template v-if="linkedScopeName"
+                >Following Caido's active scope
+                <strong>{{ linkedScopeName }}</strong> — switches with
+                it.</template
+              >
+              <template v-else
+                >Following Caido's active scope — none is selected right now, so
+                the last hosts are kept.</template
+              >
+            </template>
+            <template v-else
+              >Hosts come from the Caido scope
+              <strong>{{ linkedScopeName }}</strong>. Edit them in Caido's Scope
+              settings, or switch to manual.</template
+            >
+          </p>
           <Button
             label="Detect from history"
             icon="fas fa-wand-magic-sparkles"

@@ -14,7 +14,6 @@ import {
   type GuardState,
   headerSafe,
   type HistoryExchange,
-  hostMatches,
   type InjectionEvent,
   isCookieMerge,
   jarHasHost,
@@ -29,6 +28,7 @@ import {
   requestMatches,
   runSequenceSession,
   safeError,
+  scopeAllows,
   type Send,
   type SequenceResult,
   setJsonField,
@@ -292,7 +292,7 @@ function profileForRequest(
   return config.profiles.find(
     (p) =>
       (p.replace.length > 0 || p.replaySessionCookies === true) &&
-      hostMatches(p.hosts, host) &&
+      scopeAllows(p.hosts, p.excludeHosts, host) &&
       requestMatches(p.match, { method, path }),
   );
 }

@@ -76,8 +76,20 @@ export interface RequestMatch {
 export interface Profile {
   id: string;
   name: string;
-  /** Hosts this profile applies to (also map them in Upstream Plugins). */
+  /** Hosts this profile applies to (also map them in Upstream Plugins). An entry
+   * is exact (`api.shop.test`), a subdomain wildcard (`*.shop.test`) or a general
+   * glob (`*shop.test`) — the same syntax Caido scopes use. */
   hosts: string[];
+  /** Hosts to exclude from `hosts` (same syntax); a match here wins. Populated
+   * from a linked Caido scope's denylist, but usable on its own. */
+  excludeHosts?: string[];
+  /** When set, `hosts`/`excludeHosts` are kept in sync with this Caido scope
+   * (by id). The frontend resolves it; the backend only ever sees the resolved
+   * host lists. */
+  scopeId?: string;
+  /** When true, `hosts`/`excludeHosts` follow Caido's *currently selected* scope
+   * and update when the user switches scopes. Takes precedence over `scopeId`. */
+  scopeFollowCurrent?: boolean;
   /** Optional per-request narrowing (methods / path prefixes) within the hosts. */
   match?: RequestMatch;
   sequence: SequenceStep[];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hostMatches, requestMatches } from "../src";
+import { hostMatches, requestMatches, scopeAllows } from "../src";
 
 describe("hostMatches", () => {
   it("matches an exact host, case-insensitively", () => {
@@ -21,6 +21,40 @@ describe("hostMatches", () => {
     expect(hostMatches([" ", "api.shop.test"], "api.shop.test")).toBe(true);
     expect(hostMatches([], "api.shop.test")).toBe(false);
     expect(hostMatches(["*.shop.test"], "")).toBe(false);
+  });
+
+  it("matches a Caido-style general glob (* anywhere)", () => {
+    // Leading wildcard without the dot (Caido's `*shop.test`): any prefix.
+    expect(hostMatches(["*shop.test"], "shop.test")).toBe(true);
+    expect(hostMatches(["*shop.test"], "api.shop.test")).toBe(true);
+    expect(hostMatches(["*shop.test"], "evilshop.test")).toBe(true);
+    expect(hostMatches(["*shop.test"], "shop.test.evil.com")).toBe(false);
+    // Mid-string and bare `*`.
+    expect(hostMatches(["api.*.test"], "api.shop.test")).toBe(true);
+    expect(hostMatches(["api.*.test"], "api.a.b.test")).toBe(true);
+    expect(hostMatches(["*"], "anything.at.all")).toBe(true);
+    // Dots in a glob are literal, not regex "any char".
+    expect(hostMatches(["api.*"], "api.shop.test")).toBe(true);
+    expect(hostMatches(["api.*"], "apixshop.test")).toBe(false);
+  });
+});
+
+describe("scopeAllows", () => {
+  it("requires an allow match", () => {
+    expect(scopeAllows(["*.shop.test"], undefined, "api.shop.test")).toBe(true);
+    expect(scopeAllows(["*.shop.test"], undefined, "other.test")).toBe(false);
+  });
+
+  it("lets a deny entry override an allow (deny wins)", () => {
+    const allow = ["*.shop.test"];
+    const deny = ["cdn.shop.test"];
+    expect(scopeAllows(allow, deny, "api.shop.test")).toBe(true);
+    expect(scopeAllows(allow, deny, "cdn.shop.test")).toBe(false);
+  });
+
+  it("treats an empty or absent deny list as no exclusion", () => {
+    expect(scopeAllows(["*.shop.test"], [], "api.shop.test")).toBe(true);
+    expect(scopeAllows(["*.shop.test"], undefined, "api.shop.test")).toBe(true);
   });
 });
 

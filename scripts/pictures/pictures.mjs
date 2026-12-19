@@ -100,10 +100,10 @@ if (wanted("profile")) {
     } catch (e) {
       console.log("profile cleanup skipped:", e.message);
     }
-    // Taller than before: the form now also carries the optional Scope filter,
-    // the Browser-login (SAML/SSO) section and the extra Refresh options, so the
-    // whole anatomy still fits one frame.
-    await page.setViewportSize({ width: 1440, height: 2040 });
+    // Taller than before: the form now also carries the "Hosts from" scope
+    // dropdown, the optional Scope filter, the Browser-login (SAML/SSO) section
+    // and the extra Refresh options, so the whole anatomy still fits one frame.
+    await page.setViewportSize({ width: 1440, height: 2120 });
     await page.evaluate(() => {
       const a = document.querySelector("aside");
       if (a) a.scrollTop = 0;
