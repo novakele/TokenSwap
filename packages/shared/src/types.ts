@@ -63,6 +63,23 @@ export interface RefreshPolicy {
   jwtSkewSeconds?: number;
 }
 
+/** A post-login health check: send one request carrying the freshly obtained
+ * token and require a healthy response. A failing check counts as a failed
+ * login (so a token that does not actually work backs off through the same
+ * anti-lockout guard, instead of being trusted and injected everywhere). */
+export interface HealthCheck {
+  /** The request to send (its `raw` gets the profile's Replace rules + session
+   * cookies applied, exactly like live traffic). */
+  request: SequenceStep;
+  /** Healthy only if the response status is one of these (default: any 2xx). */
+  status?: number[];
+  /** ...and the body matches this regex (optional). */
+  bodyMatches?: string;
+  /** ...and the body does NOT match this regex (optional, e.g. a login-form
+   * marker that would mean the session is not really authenticated). */
+  bodyAbsent?: string;
+}
+
 /** An optional filter narrowing a host match to specific requests, so a profile
  * injects only where the token is needed. */
 export interface RequestMatch {
@@ -95,7 +112,15 @@ export interface Profile {
   sequence: SequenceStep[];
   rules: ExtractionRule[];
   replace: ReplaceTarget[];
+  /** Values scraped from LIVE responses (not the login) and injected into later
+   * requests — a fresh anti-CSRF token or nonce the app re-issues per page. The
+   * freshest value seen wins; reference it as `{{name}}` in a Replace target.
+   * These names are exempt from the login's capture check (they arrive from
+   * live traffic, not the obtain). */
+  liveCaptures?: ExtractionRule[];
   refresh: RefreshPolicy;
+  /** Optional post-login health check (see `HealthCheck`). */
+  healthCheck?: HealthCheck;
   /** Follow 3xx redirects within each login step, carrying cookies across hops,
    * so a browser-style redirect flow (SAML/SSO, form login) completes in a
    * single obtain instead of one step per hop. */
@@ -161,4 +186,37 @@ export interface InjectionEvent {
   method: string;
   path: string;
   at: number;
+}
+
+/** Replay one request under several identities to spot broken access control:
+ * if two different users (or an unauthenticated baseline) get the same success
+ * response, one of them is seeing data it should not. */
+export interface MatrixInput {
+  raw: string;
+  host: string;
+  port: number;
+  tls: boolean;
+  /** Identities to test, by profile id (each injects its own obtained token). */
+  profileIds: string[];
+  /** Also send the request with no token injected, as a baseline. */
+  includeUnauthenticated?: boolean;
+}
+
+/** One identity's result in the access-control matrix. Never carries the body —
+ * only its size and a fingerprint, since responses can hold sensitive data. */
+export interface MatrixRow {
+  label: string;
+  profileId?: string;
+  status: number;
+  /** Response body length in bytes. */
+  length: number;
+  /** `ok` (distinct/denied as expected), `same` (matches another identity —
+   * potential broken access control), `denied` (4xx — proper), `error`. */
+  verdict: "ok" | "same" | "denied" | "error";
+  note: string;
+}
+
+export interface MatrixResult {
+  rows: MatrixRow[];
+  message: string;
 }
