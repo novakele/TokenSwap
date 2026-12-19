@@ -13,12 +13,20 @@ import { installPlugin, routeHost, sendThroughProxy, useNewProject } from "caido
 import { DEMO } from "./demo-data.mjs";
 
 const ZIP = process.env.PLUGIN_ZIP ?? "/home/debian/tokenswap_plugin_package.zip";
+// A unique name keeps a re-run from colliding with an earlier project; the new
+// project is selected, so Detect sees the history this run seeds.
+const PROJECT = process.env.PROJECT ?? `TokenSwap demo ${Date.now()}`;
 
-await useNewProject("TokenSwap demo");
-console.log("project created");
+await useNewProject(PROJECT);
+console.log(`project created: ${PROJECT}`);
 
-const pkg = await installPlugin(ZIP);
-console.log(`plugin installed: ${pkg.id} ${pkg.version}`);
+// The plugin is installed instance-wide; a re-run may find it already there.
+try {
+  const pkg = await installPlugin(ZIP);
+  console.log(`plugin installed: ${pkg.id} ${pkg.version}`);
+} catch (e) {
+  console.log(`plugin install skipped (already installed?): ${e.message}`);
+}
 
 await routeHost("api.shop.test", "127.0.0.1");
 await routeHost("shop.test", "127.0.0.1");
