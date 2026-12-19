@@ -42,35 +42,33 @@ const cache = new Map<string, Cached>();
 /** In-flight logins, so concurrent requests share one token obtain. */
 const inflight = new Map<string, Promise<Record<string, string>>>();
 
-/** Live-injection state per profile. The UI-visible part is `ProfileRuntime`;
- * `rejects` is backend-only and not surfaced. Never holds a secret. */
-interface RuntimeState extends ProfileRuntime {
-  /** Consecutive invalidations of a token that was obtained moments ago. */
-  rejects: number;
-}
-const runtime = new Map<string, RuntimeState>();
-function stateOf(id: string): RuntimeState {
+/** Live-injection state per profile, surfaced to the UI (never a secret). */
+const runtime = new Map<string, ProfileRuntime>();
+function stateOf(id: string): ProfileRuntime {
   let r = runtime.get(id);
   if (!r) {
-    r = { count: 0, rejects: 0 };
+    r = { count: 0 };
     runtime.set(id, r);
   }
   return r;
 }
 
+/** Recent obtain times per profile (epoch ms), for the rate cap below. */
+const obtainTimes = new Map<string, number[]>();
+
 /** After a failed obtain, wait this long before trying again, to avoid a storm
  * when the credentials are wrong or the auth server is down. */
 const FAIL_COOLDOWN_MS = 10_000;
 
-/** A token invalidated within this long of being obtained never really worked,
- * so a run of invalidations this fast means the token is bad, not expired. */
-const REOBTAIN_WINDOW_MS = 5_000;
+/** The window the obtain-rate cap looks back over. */
+const OBTAIN_WINDOW_MS = 10_000;
 
-/** After this many back-to-back fast invalidations, stop re-obtaining and back
- * off, so a persistently-rejected token (bad credentials, or an over-broad
- * invalidWhen regex that matches healthy responses) can't drive a login per
- * request. */
-const MAX_IMMEDIATE_REJECTS = 3;
+/** More obtains than this within `OBTAIN_WINDOW_MS` means the token never
+ * sticks — bad credentials, or an on-401/invalidWhen rule that matches healthy
+ * responses — so back off instead of running a login per request. A working
+ * profile obtains rarely (a cached token is reused until it is invalidated, and
+ * the interval is clamped to >= 1 minute), so this never trips in normal use. */
+const MAX_OBTAINS_PER_WINDOW = 3;
 
 /** A login step that takes longer than this is treated as a failure, so a hung
  * auth server falls into the backoff instead of wedging every request for the
@@ -178,13 +176,27 @@ async function obtain(
   inflight.set(profile.id, run);
   try {
     const vars = await run;
-    cache.set(profile.id, { vars, at: Date.now() });
+    const now = Date.now();
+    cache.set(profile.id, { vars, at: now });
     const s = stateOf(profile.id);
-    s.obtainedAt = Date.now();
+    s.obtainedAt = now;
     s.count += 1;
     s.failedAt = undefined;
     s.lastError = undefined;
-    s.rejects = 0;
+    // Rate cap: if this profile has obtained too many times in a short window,
+    // the token is not sticking (bad credentials, or a rule that invalidates
+    // healthy responses). Back off so a scan can't drive a login per request.
+    const recent = (obtainTimes.get(profile.id) ?? []).filter(
+      (t) => now - t < OBTAIN_WINDOW_MS,
+    );
+    recent.push(now);
+    obtainTimes.set(profile.id, recent);
+    if (recent.length >= MAX_OBTAINS_PER_WINDOW) {
+      s.failedAt = now;
+      s.lastError =
+        "the token keeps being rejected right after it is obtained; check the login and the invalidWhen / 401 rule";
+      obtainTimes.set(profile.id, []);
+    }
     return vars;
   } catch (err) {
     const s = stateOf(profile.id);
@@ -241,6 +253,7 @@ function saveConfig(_sdk: SDK, next: Config): void {
   cache.clear();
   runtime.clear();
   inflight.clear();
+  obtainTimes.clear();
 }
 
 /** The live-injection state per profile id, for the UI status line. */
@@ -431,31 +444,10 @@ export function init(sdk: SDK<API>) {
       hasBodyRule && likelyText(response)
         ? (response.getBody()?.toText() ?? "").slice(0, BODY_SCAN_LIMIT)
         : "";
-    const s = stateOf(profile.id);
-    if (!shouldInvalidate(refresh, { code: response.getCode(), body })) {
-      // The token is working; forget any recent run of rejections.
-      s.rejects = 0;
-      return;
-    }
-    cache.delete(profile.id);
-    // A token invalidated moments after it was obtained never really worked.
-    // Count those back-to-back; after a few, back off (set failedAt so
-    // resolveVars cools down and passes requests through un-injected) instead
-    // of re-logging in on every request. A token that worked for a while and
-    // only now expired has an old obtainedAt, so it re-obtains normally.
-    const young =
-      s.obtainedAt !== undefined &&
-      Date.now() - s.obtainedAt < REOBTAIN_WINDOW_MS;
-    if (!young) {
-      s.rejects = 0;
-      return;
-    }
-    s.rejects += 1;
-    if (s.rejects >= MAX_IMMEDIATE_REJECTS) {
-      s.failedAt = Date.now();
-      s.lastError =
-        "the token was rejected right after it was obtained, repeatedly; check the login and the invalidWhen rule";
-      s.rejects = 0;
+    if (shouldInvalidate(refresh, { code: response.getCode(), body })) {
+      // Drop the token; the next request obtains a fresh one. If that keeps
+      // happening the obtain-rate cap (see `obtain`) backs the profile off.
+      cache.delete(profile.id);
     }
   });
 }
