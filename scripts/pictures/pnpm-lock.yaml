@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       caido-pictures:
-        specifier: git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#v0.1.0
-        version: git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#c19154f6f261642439337b5e5dbc922e7c2b43e7
+        specifier: git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#v0.1.1
+        version: git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#6eeff0c6a83a7b3c695dd31d1b54ff4830050fd1
 
 packages:
 
@@ -168,9 +168,9 @@ packages:
   buffer-from@1.1.2:
     resolution: {integrity: sha512-E+XQCRwSbaaiChtv6k6Dwgc+bx+Bs6vuKJHHl5kox/BaKbhiXzqQOwK4cO22yElGp2OCmjwVhT3HmxgyPGnJfQ==}
 
-  caido-pictures@git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#c19154f6f261642439337b5e5dbc922e7c2b43e7:
-    resolution: {commit: c19154f6f261642439337b5e5dbc922e7c2b43e7, repo: https://git.breakme.ca/reparationlanglois/Caido-pictures.git, type: git}
-    version: 0.1.0
+  caido-pictures@git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#6eeff0c6a83a7b3c695dd31d1b54ff4830050fd1:
+    resolution: {commit: 6eeff0c6a83a7b3c695dd31d1b54ff4830050fd1, repo: https://git.breakme.ca/reparationlanglois/Caido-pictures.git, type: git}
+    version: 0.1.1
     hasBin: true
 
   caseless@0.12.0:
@@ -379,7 +379,7 @@ snapshots:
 
   buffer-from@1.1.2: {}
 
-  caido-pictures@git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#c19154f6f261642439337b5e5dbc922e7c2b43e7:
+  caido-pictures@git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#6eeff0c6a83a7b3c695dd31d1b54ff4830050fd1:
     dependencies:
       ffmpeg-static: 5.3.0
       playwright: 1.66.1

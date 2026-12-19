@@ -8,13 +8,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import sharp from "sharp";
 import {
   click,
   mark,
   move,
   openCaido,
   recorder,
+  still,
   unmark,
 } from "caido-pictures";
 
@@ -22,17 +22,6 @@ const OUT = path.resolve(process.env.OUT ?? "out");
 fs.mkdirSync(OUT, { recursive: true });
 const want = process.argv.slice(2);
 const wanted = (name) => want.length === 0 || want.includes(name);
-
-/** Save the current page as a WebP still, optionally cropped to {x,y,w,h}. */
-async function still(page, file, crop) {
-  const png = path.join(OUT, "_tmp.png");
-  await page.screenshot({ path: png });
-  let img = sharp(png);
-  if (crop) img = img.extract({ left: crop.x, top: crop.y, width: crop.w, height: crop.h });
-  await img.webp({ quality: 82 }).toFile(path.join(OUT, file));
-  fs.rmSync(png, { force: true });
-  console.log(`${file}: ${(fs.statSync(path.join(OUT, file)).size / 1024) | 0} KB`);
-}
 
 /** Mark a section heading with its number, only if it is on screen. */
 async function markHeading(page, name, n) {
@@ -98,7 +87,7 @@ if (wanted("profile")) {
     await markHeading(page, "Extract", 3);
     await markHeading(page, "Replace", 4);
     await markHeading(page, "Refresh", 5);
-    await still(page, "profile.webp");
+    await still(page, path.join(OUT, "profile.webp"));
     await unmark(page);
     await page.setViewportSize({ width: 1440, height: 800 });
   } catch (e) {

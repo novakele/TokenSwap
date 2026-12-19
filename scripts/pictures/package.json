@@ -8,7 +8,7 @@
     "check": "caido-pictures-check ../../README.md"
   },
   "dependencies": {
-    "caido-pictures": "git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#v0.1.0"
+    "caido-pictures": "git+https://git.breakme.ca/reparationlanglois/Caido-pictures.git#v0.1.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
