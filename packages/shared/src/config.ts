@@ -139,7 +139,7 @@ function coerceProfile(value: unknown, i: number): Profile {
   const rules = Array.isArray(value.rules) ? value.rules : [];
   const replace = Array.isArray(value.replace) ? value.replace : [];
 
-  return {
+  const profile: Profile = {
     id: asString(value.id, `${where}.id`),
     name: asString(value.name, `${where}.name`),
     hosts: asStringArray(value.hosts, `${where}.hosts`),
@@ -148,6 +148,29 @@ function coerceProfile(value: unknown, i: number): Profile {
     replace: replace.map((t, j) => coerceTarget(t, `${where}.replace[${j}]`)),
     refresh,
   };
+
+  // Optional per-request filter: keep only non-empty, trimmed method/path lists.
+  if (isObject(value.match)) {
+    const match: NonNullable<Profile["match"]> = {};
+    if (Array.isArray(value.match.methods)) {
+      const methods = value.match.methods
+        .filter((m): m is string => typeof m === "string")
+        .map((m) => m.trim().toUpperCase())
+        .filter((m) => m !== "");
+      if (methods.length > 0) match.methods = [...new Set(methods)];
+    }
+    if (Array.isArray(value.match.paths)) {
+      const paths = value.match.paths
+        .filter((p): p is string => typeof p === "string")
+        .map((p) => p.trim())
+        .filter((p) => p !== "");
+      if (paths.length > 0) match.paths = [...new Set(paths)];
+    }
+    if (match.methods !== undefined || match.paths !== undefined)
+      profile.match = match;
+  }
+
+  return profile;
 }
 
 /**

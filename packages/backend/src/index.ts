@@ -21,6 +21,7 @@ import {
   recordFailure,
   recordSuccess,
   referencedVars,
+  requestMatches,
   runSequence,
   type Send,
   setJsonField,
@@ -251,9 +252,16 @@ async function resolveVars(
   return obtain(sdk, profile);
 }
 
-function profileForHost(host: string): Profile | undefined {
+function profileForRequest(
+  host: string,
+  method: string,
+  path: string,
+): Profile | undefined {
   return config.profiles.find(
-    (p) => p.replace.length > 0 && hostMatches(p.hosts, host),
+    (p) =>
+      p.replace.length > 0 &&
+      hostMatches(p.hosts, host) &&
+      requestMatches(p.match, { method, path }),
   );
 }
 
@@ -448,19 +456,25 @@ export function init(sdk: SDK<API>) {
   // The only hook that may modify a request before it is sent. It fires for a
   // host only when the user has mapped TokenSwap to it in Upstream Plugins.
   sdk.events.onUpstream(async (sdk, request) => {
-    const profile = profileForHost(request.getHost());
-    if (!profile) return undefined;
-
     // Any failure here passes the request through unchanged rather than break
-    // it: a resolve error, or an injection throw on a malformed request.
+    // it: a resolve error, or an injection throw on a malformed request. The
+    // spec is taken up front because a RequestSpecRaw exposes the host but not
+    // the method/path the per-request filter needs — the spec does.
     try {
+      const spec = request.toSpec();
+      const profile = profileForRequest(
+        spec.getHost(),
+        spec.getMethod(),
+        spec.getPath(),
+      );
+      if (!profile) return undefined;
+
       const vars = await resolveVars(sdk, profile);
       // No token right now (a login failed and is cooling down, or the breaker
       // has tripped): pass the request through untouched rather than inject an
       // empty value.
       if (vars === undefined) return undefined;
 
-      const spec = request.toSpec();
       for (const target of profile.replace) {
         const value = substituteVars(target.format, vars);
         if (target.location === "header") {
@@ -498,7 +512,13 @@ export function init(sdk: SDK<API>) {
   // with a 200). Read-only: it cannot change traffic.
   sdk.events.onInterceptResponse((_sdk, request, response) => {
     try {
-      const profile = profileForHost(request.getHost());
+      // Use the same per-request filter as injection: a response on a path we
+      // never inject into must not drop a token (e.g. a 401 on a public route).
+      const profile = profileForRequest(
+        request.getHost(),
+        request.getMethod(),
+        request.getPath(),
+      );
       if (!profile) return;
       const { refresh } = profile;
       const hasBodyRule =

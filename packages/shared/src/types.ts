@@ -63,12 +63,23 @@ export interface RefreshPolicy {
   jwtSkewSeconds?: number;
 }
 
+/** An optional filter narrowing a host match to specific requests, so a profile
+ * injects only where the token is needed. */
+export interface RequestMatch {
+  /** Only these HTTP methods (case-insensitive). Empty/absent = any method. */
+  methods?: string[];
+  /** Only paths starting with one of these prefixes. Empty/absent = any path. */
+  paths?: string[];
+}
+
 /** One host scope with its sequence, rules and replacements. */
 export interface Profile {
   id: string;
   name: string;
   /** Hosts this profile applies to (also map them in Upstream Plugins). */
   hosts: string[];
+  /** Optional per-request narrowing (methods / path prefixes) within the hosts. */
+  match?: RequestMatch;
   sequence: SequenceStep[];
   rules: ExtractionRule[];
   replace: ReplaceTarget[];
