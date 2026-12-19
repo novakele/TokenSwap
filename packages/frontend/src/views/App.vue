@@ -594,7 +594,7 @@ async function onImportFile(event: Event): Promise<void> {
             />
             minutes
           </div>
-          <div class="flex items-center justify-between">
+          <div class="mb-2 flex items-center justify-between">
             <span class="text-caption text-fg-muted">Re-obtain on 401/403</span>
             <Switch
               v-model="onUnauthorized"
@@ -602,6 +602,19 @@ async function onImportFile(event: Event): Promise<void> {
               :options="onOffOptions"
             />
           </div>
+          <label class="block text-caption text-fg-muted">
+            Re-obtain when response body matches
+            <input
+              v-model="active.refresh.invalidWhen"
+              type="text"
+              placeholder="UNAUTHENTICATED"
+              aria-label="Re-obtain when response body matches"
+              class="mt-1 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
+            />
+          </label>
+          <p class="mt-1 text-caption text-fg-subtle">
+            A regex for APIs that soft-fail with a 200 (e.g. GraphQL).
+          </p>
         </section>
       </aside>
 

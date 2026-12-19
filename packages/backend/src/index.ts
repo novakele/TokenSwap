@@ -12,6 +12,7 @@ import {
   runSequence,
   type Send,
   setJsonField,
+  shouldInvalidate,
   substituteVars,
   type TestRunResult,
   upsertForm,
@@ -208,12 +209,21 @@ export function init(sdk: SDK<API>) {
     return spec;
   });
 
-  // When a profile opts in, a 401/403 from its host drops the cached token so
-  // the next request obtains a fresh one. Read-only: it cannot change traffic.
+  // When a profile opts in, a response that signals the token is no longer
+  // valid drops the cached token so the next request obtains a fresh one:
+  // a 401/403, or a body matching the profile's regex (for APIs that soft-fail
+  // with a 200). Read-only: it cannot change traffic.
   sdk.events.onInterceptResponse((_sdk, request, response) => {
     const profile = profileForHost(request.getHost());
-    if (!profile || profile.refresh.onUnauthorized !== true) return;
-    const code = response.getCode();
-    if (code === 401 || code === 403) cache.delete(profile.id);
+    if (!profile) return;
+    const { refresh } = profile;
+    const hasBodyRule =
+      refresh.invalidWhen !== undefined && refresh.invalidWhen !== "";
+    if (refresh.onUnauthorized !== true && !hasBodyRule) return;
+    // Only decode the body when a body rule is set — it is not free.
+    const body = hasBodyRule ? (response.getBody()?.toText() ?? "") : "";
+    if (shouldInvalidate(refresh, { code: response.getCode(), body })) {
+      cache.delete(profile.id);
+    }
   });
 }

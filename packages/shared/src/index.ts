@@ -5,4 +5,5 @@ export * from "./jsonpath";
 export * from "./extract";
 export * from "./inject";
 export * from "./engine";
+export * from "./refresh";
 export * from "./detect";

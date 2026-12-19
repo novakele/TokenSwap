@@ -99,6 +99,11 @@ function coerceProfile(value: unknown, i: number): Profile {
   if (typeof refreshRaw.minutes === "number")
     refresh.minutes = refreshRaw.minutes;
   if (refreshRaw.onUnauthorized === true) refresh.onUnauthorized = true;
+  if (
+    typeof refreshRaw.invalidWhen === "string" &&
+    refreshRaw.invalidWhen !== ""
+  )
+    refresh.invalidWhen = refreshRaw.invalidWhen;
 
   const sequence = Array.isArray(value.sequence) ? value.sequence : [];
   const rules = Array.isArray(value.rules) ? value.rules : [];

@@ -44,6 +44,9 @@ export interface RefreshPolicy {
   /** Also drop the cached token when the host answers 401/403, so the next
    * request obtains a fresh one. */
   onUnauthorized?: boolean;
+  /** Also drop the cached token when the response body matches this regex, for
+   * APIs that soft-fail with a 200 (e.g. GraphQL `"code":"UNAUTHENTICATED"`). */
+  invalidWhen?: string;
 }
 
 /** One host scope with its sequence, rules and replacements. */

@@ -94,8 +94,11 @@ Choose where the token goes in each outgoing request. Add more with **+ Add**.
 Under **Refresh**, choose when TokenSwap obtains a fresh token:
 
 - **When missing** — obtain one the first time, then reuse it.
-- **On interval** — re-obtain every *n* minutes.
-- **Re-obtain on 401/403** — also drop the cached token when the host rejects a request as unauthorized, so the next request obtains a new one.
+- **On interval** — re-obtain every *n* minutes. Time-based, so it works even for APIs that never signal an expired token in a way the two options below can see.
+- **Re-obtain on 401/403** — also drop the cached token when the host rejects a request with one of those status codes, so the next request obtains a new one.
+- **Re-obtain when the response body matches** — a regex for APIs that soft-fail with a `200` and put the error in the body. GraphQL is the common case: an expired token comes back as `200 OK` with `"code":"UNAUTHENTICATED"` in the JSON, which the status check above would miss. Set this to e.g. `UNAUTHENTICATED` and TokenSwap drops the cached token on a match.
+
+The last two are reactive: the response that reveals the stale token still fails, and the *next* request obtains a fresh one. **On interval** is the only one that refreshes before anything fails.
 
 ## Examples by auth type
 
