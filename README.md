@@ -124,7 +124,12 @@ Make the body regex specific: match the error envelope (e.g. `"code":\s*"UNAUTHE
 
 ## Examples by auth type
 
-These were built by hand against a throwaway lab of deliberately vulnerable apps (the OWASP **VAmPI**, **DVWA** and **WebGoat** projects) on a private, non-routable network, so the hosts and tokens shown are disposable test values.
+Each auth type can be set up two ways, and the walkthroughs below show both:
+
+- **Automatically** — proxy a login (and a couple of authenticated requests), then click **Detect from history** and TokenSwap reconstructs the profile for you to review and Save.
+- **By hand** — build the login sequence, extract and replace rules yourself. Do this when you have no captured traffic yet, or when Detect cannot see the whole flow (a SAML handshake, an unusual login).
+
+They were recorded against a throwaway lab of deliberately vulnerable apps (the OWASP **VAmPI**, **DVWA** and **WebGoat** projects, plus a **SimpleSAMLphp** SAML lab) on a private, non-routable network, so the hosts and tokens shown are disposable test values. The GIFs show the by-hand build; the automatic path is the general [Detect from history](#detect-from-history) flow applied to each shape.
 
 ### Bearer token (JWT in a JSON response)
 
@@ -132,9 +137,11 @@ A login returns a token in the JSON body; you send it back as `Authorization: Be
 
 ![Building a JWT bearer profile by hand and running it](images/auth-jwt.gif)
 
-- **Login sequence** — one step: `POST /users/v1/login` (host `dva-docker.incus`, port `5000`, TLS off) with the JSON credentials.
-- **Extract** — **JSON path** `$.auth_token` → `AUTH_TOKEN`.
-- **Replace** — **header** `Authorization` = `Bearer {{AUTH_TOKEN}}`.
+- **Automatically** — with the login and one authenticated request in history, **Detect** sees the `auth_token` value from the login's JSON response reappear as `Authorization: Bearer …` and proposes a **High**-confidence profile: the JSON-path extract and the header replacement already filled. Review and Save.
+- **By hand** —
+  - **Login sequence**: one step, `POST /users/v1/login` (host `dva-docker.incus`, port `5000`, TLS off) with the JSON credentials.
+  - **Extract**: **JSON path** `$.auth_token` → `AUTH_TOKEN`.
+  - **Replace**: **header** `Authorization` = `Bearer {{AUTH_TOKEN}}`.
 
 ### Session cookie
 
@@ -142,9 +149,11 @@ A login sets a session cookie; you capture it from the response headers and send
 
 ![Building a session-cookie profile by hand and running it](images/auth-cookie.gif)
 
-- **Login sequence** — one step: the form `POST /WebGoat/login` (port `8082`, TLS off).
-- **Extract** — **Regex** `JSESSIONID=([^;]+)` reading the **Headers** → `JSESSIONID`.
-- **Replace** — **header** `Cookie` = `JSESSIONID={{JSESSIONID}}`.
+- **Automatically** — **Detect** sees the `JSESSIONID` from the login's `Set-Cookie` reused in the `Cookie` header of later requests and proposes the capture-and-replay profile. Review and Save.
+- **By hand** —
+  - **Login sequence**: one step, the form `POST /WebGoat/login` (port `8082`, TLS off).
+  - **Extract**: **Regex** `JSESSIONID=([^;]+)` reading the **Headers** → `JSESSIONID`.
+  - **Replace**: **header** `Cookie` = `JSESSIONID={{JSESSIONID}}` (tick **Merge into the existing Cookie header** to keep other cookies).
 
 ### CSRF token (a two-step form login)
 
@@ -152,33 +161,43 @@ The login form carries a one-time CSRF token, and the server ties it to a sessio
 
 ![Building a CSRF and session profile by hand and running it](images/auth-csrf.gif)
 
-- **Login sequence** — two steps (port `8080`, TLS off): `GET /login.php`, then `POST /login.php` whose body carries `user_token={{USER_TOKEN}}` and whose `Cookie` header is `PHPSESSID={{SESSION}}`.
-- **Extract** (both read **step 0**) — **Regex** `name='user_token' value='([0-9a-f]+)'` over the **Body** → `USER_TOKEN`; **Regex** `PHPSESSID=([^;]+)` over the **Headers** → `SESSION`.
-- **Replace** — **header** `Cookie` = `PHPSESSID={{SESSION}}`.
+- **Automatically** — **Detect** reconstructs the **two-step** flow: it sees the `user_token` the `GET /login.php` page issues chained into the `POST /login.php` that uses it, and the session cookie carried alongside, and proposes the multi-step profile parameterised to `{{VAR}}`. Review and Save.
+- **By hand** —
+  - **Login sequence**: two steps (port `8080`, TLS off): `GET /login.php`, then `POST /login.php` whose body carries `user_token={{USER_TOKEN}}` and whose `Cookie` header is `PHPSESSID={{SESSION}}`.
+  - **Extract** (both read **step 0**): **Regex** `name='user_token' value='([0-9a-f]+)'` over the **Body** → `USER_TOKEN`; **Regex** `PHPSESSID=([^;]+)` over the **Headers** → `SESSION`.
+  - **Replace**: **header** `Cookie` = `PHPSESSID={{SESSION}}`.
+
+### OAuth2, OpenID Connect, and refresh tokens
+
+These are bearer tokens with a little more shape. Each is a variation on the JWT example above — no separate GIF, but Detect handles all three.
+
+- **OAuth2** — a `/token` response carries an `access_token` you send as `Authorization: Bearer …`. Identical to the [JWT bearer](#bearer-token-jwt-in-a-json-response) case: **Automatically**, Detect proposes it from the `access_token`'s reuse; **by hand**, JSON path `$.access_token` → `ACCESS_TOKEN`, header `Authorization` = `Bearer {{ACCESS_TOKEN}}`.
+- **OpenID Connect** — the `/token` response carries both an `access_token` and an `id_token`. **Automatically**, Detect groups the two values from the one response into a single profile. **By hand**, add a JSON-path extract for each (`$.access_token`, `$.id_token`) and a Replace wherever each is used.
+- **Refresh token** — the login returns a short-lived access token and a long-lived refresh token, and a second call exchanges the refresh token for a fresh access token. **Automatically**, Detect reconstructs the two steps and chains the refresh token with `{{REFRESH_TOKEN}}`. **By hand**: step 1 is the login (extract both `ACCESS_TOKEN` and `REFRESH_TOKEN`), step 2 is `POST /refresh` with body `{"refresh_token":"{{REFRESH_TOKEN}}"}` reading the new `ACCESS_TOKEN` from its response; set **Refresh** to re-obtain on 401 (or proactively before the JWT's `exp`) so the short-lived token is renewed without a full re-login.
 
 ### SAML / SSO (a browser login TokenSwap drives for you)
 
 A SAML login is not one token — it is a short conversation: the app (the *service provider*) bounces you to an identity provider, you sign in there, and the identity provider posts a signed assertion back to the app, which sets a **session cookie**. A browser follows all those redirects and form posts for you. TokenSwap can do the same.
 
-Turn on both switches under **Browser login (SAML / SSO)**:
+- **Automatically** — Detect correlates a single value reused across requests; it does **not** reconstruct a multi-redirect SAML handshake, so there is no auto-candidate for SSO. Build it by hand, below.
+- **By hand** — turn on both switches under **Browser login (SAML / SSO)**:
+  - **Follow redirects during login** — each login step chases its `3xx` redirects (and the auto-submit form posts you script) to the end, carrying cookies across every hop.
+  - **Replay session cookies** — the cookies the login ends up with are replayed onto matching traffic, instead of (or alongside) a Replace rule. This is what keeps you logged in.
 
-- **Follow redirects during login** — each login step chases its `3xx` redirects (and auto-submit form posts you script) to the end, carrying cookies across every hop.
-- **Replay session cookies** — the cookies the login ends up with are replayed onto matching traffic, instead of (or alongside) a Replace rule. This is what keeps you logged in.
+  A dynamic value you capture from an HTML page often needs re-encoding before it goes back into a form. Chain it with a filter: `{{VAR|url}}` percent-encodes it (so base64 and `&` survive a form body), and `{{VAR|unhtml}}` decodes the HTML entities a hidden field uses (`&amp;` → `&`). SAML's `AuthState` needs both — `{{AuthState|unhtml|url}}`.
 
-A dynamic value you capture from an HTML page often needs re-encoding before it goes back into a form. Chain it with a filter: `{{VAR|url}}` percent-encodes it (so base64 and `&` survive a form body), and `{{VAR|unhtml}}` decodes the HTML entities a hidden field uses (`&amp;` → `&`). SAML's `AuthState` needs both — `{{AuthState|unhtml|url}}`.
+  A worked SP-initiated example (made-up hosts `app.shop.test` / `sso.shop.test`):
 
-A worked SP-initiated example (made-up hosts `app.shop.test` / `sso.shop.test`):
+  - **Login sequence** — three steps:
+    1. `GET https://app.shop.test/login` — the app redirects to the identity provider; following it lands on the sign-in form.
+    2. `POST https://sso.shop.test/login?AuthState={{AuthState|unhtml|url}}` with body `username=alex.martin@shop.test&password=…&AuthState={{AuthState|unhtml|url}}` — the identity provider answers with an auto-submit form holding the assertion.
+    3. `POST https://app.shop.test/acs` with body `SAMLResponse={{SAMLResponse|url}}&RelayState={{RelayState|url}}` — the app accepts the assertion and sets the session cookie.
+  - **Extract** — **Regex** `name="AuthState" value="([^"]*)"` over **step 0**'s body → `AuthState`; `name="SAMLResponse" value="([^"]*)"` over **step 1** → `SAMLResponse`; `name="RelayState" value="([^"]*)"` over **step 1** → `RelayState`.
+  - **Replace** — none needed; the session lives in cookies, so **Replay session cookies** carries it.
 
-- **Login sequence** — three steps:
-  1. `GET https://app.shop.test/login` — the app redirects to the identity provider; following it lands on the sign-in form.
-  2. `POST https://sso.shop.test/login?AuthState={{AuthState|unhtml|url}}` with body `username=alex.martin@shop.test&password=…&AuthState={{AuthState|unhtml|url}}` — the identity provider answers with an auto-submit form holding the assertion.
-  3. `POST https://app.shop.test/acs` with body `SAMLResponse={{SAMLResponse|url}}&RelayState={{RelayState|url}}` — the app accepts the assertion and sets the session cookie.
-- **Extract** — **Regex** `name="AuthState" value="([^"]*)"` over **step 0**'s body → `AuthState`; `name="SAMLResponse" value="([^"]*)"` over **step 1** → `SAMLResponse`; `name="RelayState" value="([^"]*)"` over **step 1** → `RelayState`.
-- **Replace** — none needed; the session lives in cookies, so **Replay session cookies** carries it.
+  **Test run** reports the session it established (how many cookies, never a name or value). As with any login, the safety ceiling applies — and here it matters most: driving the whole flow re-submits your SSO credentials on every re-obtain, so TokenSwap counts each login and will stop before it can lock out your single-sign-on account.
 
-**Test run** reports the session it established (how many cookies, never a name or value). As with any login, the safety ceiling applies — and here it matters most: driving the whole flow re-submits your SSO credentials on every re-obtain, so TokenSwap counts each login and will stop before it can lock out your single-sign-on account.
-
-Use **Test run** to confirm each one — it obtains the token and shows exactly where it is injected.
+Whichever way you build it, use **Test run** to confirm each one — it obtains the token and shows exactly where it is injected.
 
 ## Profiles: save, switch, import/export
 
