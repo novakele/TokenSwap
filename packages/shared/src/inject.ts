@@ -7,21 +7,53 @@ import {
 } from "./http";
 import type { ReplaceTarget } from "./types";
 
-/** Replace every `{{VAR}}` with its value; unknown names become empty. */
+/** A `{{VAR}}` reference, optionally with a pipe chain of filters applied left
+ * to right, e.g. `{{AuthState|unhtml|url}}`: name then `|filter` zero or more. */
+const VAR_RE = /\{\{\s*([A-Za-z0-9_]+)((?:\s*\|\s*[A-Za-z]+)*)\s*\}\}/g;
+
+/** Apply one filter to a value. An unknown filter leaves the value unchanged,
+ * so a typo never silently empties a token. */
+function applyFilter(value: string, filter: string): string {
+  switch (filter) {
+    case "url":
+      // Percent-encode for a form body or query (base64 `+`/`/`, URLs with `&`).
+      return encodeURIComponent(value);
+    case "unhtml":
+      // Decode the HTML entities a hidden form field uses (`&amp;` last, so an
+      // entity is never decoded twice).
+      return value
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#0*39;/g, "'")
+        .replace(/&#x0*27;/gi, "'")
+        .replace(/&amp;/g, "&");
+    default:
+      return value;
+  }
+}
+
+/** Replace every `{{VAR}}` (with optional `|filter` chain) with its value;
+ * unknown names become empty. */
 export function substituteVars(
   text: string,
   vars: Record<string, string>,
 ): string {
-  return text.replace(
-    /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g,
-    (_, name: string) => vars[name] ?? "",
-  );
+  return text.replace(VAR_RE, (_, name: string, filters: string) => {
+    let value = vars[name] ?? "";
+    for (const filter of filters.split("|")) {
+      const f = filter.trim();
+      if (f !== "") value = applyFilter(value, f);
+    }
+    return value;
+  });
 }
 
-/** The variable names a template references as `{{VAR}}`, in order, unique. */
+/** The variable names a template references as `{{VAR}}`, in order, unique.
+ * Filters are ignored — only the names matter for "did the login capture it". */
 export function referencedVars(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)) {
+  for (const m of text.matchAll(VAR_RE)) {
     const name = m[1] ?? "";
     if (name !== "" && !out.includes(name)) out.push(name);
   }

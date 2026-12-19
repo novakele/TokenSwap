@@ -108,6 +108,29 @@ describe("substituteVars", () => {
     expect(substituteVars("a {{ T }} b", { T: "x" })).toBe("a x b");
     expect(substituteVars("v={{MISSING}}", {})).toBe("v=");
   });
+
+  it("url-encodes with the |url filter (base64 +/= and & survive a form body)", () => {
+    expect(substituteVars("r={{R|url}}", { R: "a+b/c=d&e" })).toBe(
+      "r=a%2Bb%2Fc%3Dd%26e",
+    );
+  });
+
+  it("decodes HTML entities with |unhtml (a hidden field's &amp;)", () => {
+    expect(substituteVars("{{A|unhtml}}", { A: "x?a=1&amp;b=2" })).toBe(
+      "x?a=1&b=2",
+    );
+  });
+
+  it("chains filters left to right: unhtml then url (the SAML AuthState case)", () => {
+    expect(substituteVars("AuthState={{A|unhtml|url}}", { A: "s:u?a=1&amp;b=2" })).toBe(
+      "AuthState=s%3Au%3Fa%3D1%26b%3D2",
+    );
+  });
+
+  it("leaves an unknown filter as a no-op rather than emptying the value", () => {
+    expect(substituteVars("{{T|wat}}", { T: "x" })).toBe("x");
+    expect(referencedVars("a {{T|unhtml|url}} b")).toEqual(["T"]);
+  });
 });
 
 describe("extractToken", () => {
