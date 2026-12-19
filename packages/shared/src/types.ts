@@ -84,6 +84,14 @@ export interface Profile {
   rules: ExtractionRule[];
   replace: ReplaceTarget[];
   refresh: RefreshPolicy;
+  /** Follow 3xx redirects within each login step, carrying cookies across hops,
+   * so a browser-style redirect flow (SAML/SSO, form login) completes in a
+   * single obtain instead of one step per hop. */
+  followRedirects?: boolean;
+  /** Replay the session cookies the login established onto matching live
+   * traffic, in addition to any Replace rules — for cookie sessions (e.g. the
+   * SP session after SAML SSO), where the "token" is a set of cookies. */
+  replaySessionCookies?: boolean;
 }
 
 export interface Config {

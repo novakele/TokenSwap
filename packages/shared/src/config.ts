@@ -170,6 +170,10 @@ function coerceProfile(value: unknown, i: number): Profile {
       profile.match = match;
   }
 
+  // Redirect-following / session-cookie replay (for SAML / SSO / form logins).
+  if (value.followRedirects === true) profile.followRedirects = true;
+  if (value.replaySessionCookies === true) profile.replaySessionCookies = true;
+
   return profile;
 }
 
