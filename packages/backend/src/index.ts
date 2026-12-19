@@ -3,6 +3,8 @@ import { Body, RequestSpec } from "caido:utils";
 import {
   applyTargets,
   type Config,
+  cookieHeaderFor,
+  type CookieJar,
   decide,
   type DetectedFlow,
   detectFlows,
@@ -15,6 +17,7 @@ import {
   hostMatches,
   type InjectionEvent,
   isCookieMerge,
+  jarHasHost,
   LOGIN_TIMEOUT_MS,
   MASK,
   parseResponse,
@@ -25,8 +28,10 @@ import {
   referencedVars,
   requestMatches,
   runSequence,
+  runSequenceSession,
   safeError,
   type Send,
+  type SequenceResult,
   setJsonField,
   shouldInvalidate,
   substituteVars,
@@ -49,13 +54,16 @@ let config: Config = emptyConfig();
  * does not re-parse the token on every request. */
 interface Cached {
   vars: Record<string, string>;
+  /** The session cookie jar the login established, replayed when the profile
+   * opts into `replaySessionCookies` (SAML / SSO / form sessions). */
+  jar: CookieJar;
   at: number;
   exp?: number;
 }
 const cache = new Map<string, Cached>();
 
 /** In-flight logins, so concurrent requests share one token obtain. */
-const inflight = new Map<string, Promise<Record<string, string>>>();
+const inflight = new Map<string, Promise<SequenceResult>>();
 
 /** Live-traffic activity per profile, for the UI (never a secret). `seen` means
  * at least one request matched the profile — a positive sign the host is mapped
@@ -177,29 +185,40 @@ function makeSend(sdk: SDK): Send {
 /** Obtain a token once, sharing a single login across concurrent callers, and
  * record success/failure for the status line. Throws if the login fails or
  * captures nothing the replacements use. */
-async function obtain(
-  sdk: SDK,
-  profile: Profile,
-): Promise<Record<string, string>> {
+async function obtain(sdk: SDK, profile: Profile): Promise<SequenceResult> {
   const existing = inflight.get(profile.id);
   if (existing) return existing;
   const run = (async () => {
-    const vars = await runSequence(profile, makeSend(sdk));
-    if (!capturedEnough(profile, vars)) {
+    const result = await runSequenceSession(profile, makeSend(sdk));
+    if (!capturedEnough(profile, result.vars)) {
       throw new Error("the login ran but captured no value for a replacement");
     }
-    return vars;
+    // A cookie-session profile proves success by establishing cookies for one
+    // of its hosts, not by a captured variable; an empty jar means the login
+    // failed (so the breaker counts it) rather than a silent empty session.
+    if (
+      profile.replaySessionCookies === true &&
+      !profile.hosts.some((h) => jarHasHost(result.jar, h))
+    ) {
+      throw new Error("the login ran but established no session cookie");
+    }
+    return result;
   })();
   inflight.set(profile.id, run);
   try {
-    const vars = await run;
+    const result = await run;
     const now = Date.now();
-    cache.set(profile.id, { vars, at: now, exp: earliestJwtExpMs(vars) });
+    cache.set(profile.id, {
+      vars: result.vars,
+      jar: result.jar,
+      at: now,
+      exp: earliestJwtExpMs(result.vars),
+    });
     // The pure guard resets the failed-login count (a successful login proves
     // the credentials are valid) and counts the login toward the obtain ceiling,
     // latching the profile stopped if it is re-obtaining too often.
     guards.set(profile.id, recordSuccess(guardOf(profile.id), now));
-    return vars;
+    return result;
   } catch (err) {
     guards.set(
       profile.id,
@@ -217,7 +236,7 @@ async function obtain(
 async function resolveVars(
   sdk: SDK,
   profile: Profile,
-): Promise<Record<string, string> | undefined> {
+): Promise<SequenceResult | undefined> {
   const hit = cache.get(profile.id);
   if (hit) {
     const now = Date.now();
@@ -246,7 +265,7 @@ async function resolveVars(
           : 30) * 1000;
       if (now >= hit.exp - skewMs) stale = true;
     }
-    if (!stale) return hit.vars;
+    if (!stale) return { vars: hit.vars, jar: hit.jar };
     // Stale: drop it so we do not pass a request through un-injected while a
     // token is still cached — the response hook keys off "a token is cached" to
     // tell our traffic from unrelated traffic.
@@ -273,7 +292,7 @@ function profileForRequest(
 ): Profile | undefined {
   return config.profiles.find(
     (p) =>
-      p.replace.length > 0 &&
+      (p.replace.length > 0 || p.replaySessionCookies === true) &&
       hostMatches(p.hosts, host) &&
       requestMatches(p.match, { method, path }),
   );
@@ -499,11 +518,12 @@ export function init(sdk: SDK<API>) {
       // A request matched: the host is mapped and traffic is flowing.
       activityOf(profile.id).seen = true;
 
-      const vars = await resolveVars(sdk, profile);
+      const resolved = await resolveVars(sdk, profile);
       // No token right now (a login failed and is cooling down, or the breaker
       // has tripped): pass the request through untouched rather than inject an
       // empty value.
-      if (vars === undefined) return undefined;
+      if (resolved === undefined) return undefined;
+      const vars = resolved.vars;
 
       for (const target of profile.replace) {
         const value = substituteVars(target.format, vars);
@@ -526,6 +546,15 @@ export function init(sdk: SDK<API>) {
               ? upsertForm(body, target.name, value)
               : setJsonField(body, target.name, value);
           spec.setBody(new Body(next));
+        }
+      }
+      // Session replay: merge the login's cookies for this host into the Cookie
+      // header (SAML / SSO / form sessions, where the token is a set of cookies).
+      if (profile.replaySessionCookies === true) {
+        const cookies = cookieHeaderFor(resolved.jar, spec.getHost());
+        if (cookies !== "") {
+          const current = spec.getHeader("Cookie")?.[0] ?? "";
+          spec.setHeader("Cookie", headerSafe(upsertCookie(current, cookies)));
         }
       }
       // Record the injection for the activity log (where/when, never a value).
