@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.2.1]
+
+Hardening and bug fixes from an adversarial review. No visible feature changes.
+
+- **Credentials stay in scope during a login redirect.** When a login step is redirected (`followRedirects`), TokenSwap no longer re-sends the request body — which can hold your credentials — to a host the profile doesn't already use. An open redirect on the login endpoint pointing at another host is still followed, but as a bodyless `GET`, so the credentials are not sent there. Redirects within your configured hosts behave exactly as before.
+- **No header injection from a crafted redirect or imported profile.** A redirect `Location` whose host carries a CR/LF is rejected, and a CR/LF in a Replace target's header *name* (e.g. from an imported profile) is stripped, so neither can smuggle extra header lines into your authenticated requests.
+- **A pathological extraction regex can't hang TokenSwap.** A catastrophic-backtracking (ReDoS) pattern is refused before it runs against a response body, so a hostile response can no longer freeze the obtain/scrape path; ordinary patterns are unaffected.
+- **Correctness.** A JSON *array* request body is left untouched instead of being silently reshaped without the token; a SAML token's expiry uses the earliest valid `NotOnOrAfter`; OIDC **Discover** accepts an issuer URL that carries a query or fragment; **Detect from history** no longer aborts on a deeply-nested JSON body; an empty extraction match is not stored as a token; and a token value with an unpaired surrogate no longer errors when URL-encoded.
+
 ## [0.2.0]
 
 - **Token inspector (decode beyond JWT).** In Test run, a *revealed* captured value now shows what it is — JWT, Base64URL, Base64, Hex, URL-encoded or plain text — with its decoded claims or text and its expiry. Proactive refresh reads an expiry from more than JWTs too: a SAML `NotOnOrAfter` or an `exp` / `expires_at` inside a decoded token, so TokenSwap can re-obtain before those expire, not only JWTs.
