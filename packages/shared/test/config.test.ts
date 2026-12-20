@@ -162,4 +162,11 @@ describe("config import/export", () => {
     };
     expect(() => coerceConfig(bad)).toThrow(/location/);
   });
+
+  it("strips CR/LF from a header replace-target name", () => {
+    const cfg = JSON.parse(JSON.stringify(sample)) as Config;
+    cfg.profiles[0]!.replace[0]!.name = "X-A\r\nX-Evil: 1";
+    const out = coerceConfig(cfg);
+    expect(out.profiles[0]!.replace[0]!.name).toBe("X-AX-Evil: 1");
+  });
 });

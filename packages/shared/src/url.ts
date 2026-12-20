@@ -44,7 +44,10 @@ export function parseAbsoluteUrl(url: string): UrlParts | undefined {
   if (m === null) return undefined;
   const tls = (m[1] ?? "").toLowerCase() === "https";
   const { host, port } = splitAuthority(m[2] ?? "", tls);
-  if (host === "") return undefined;
+  // A host with a CR/LF/control char (from a crafted Location) would inject
+  // header lines into the follow request — reject it rather than send it.
+  // eslint-disable-next-line no-control-regex -- control chars are the target
+  if (host === "" || /[\u0000-\u0020\u007f]/.test(host)) return undefined;
   return { tls, host, port, target: cleanTarget(m[3] ?? "") };
 }
 

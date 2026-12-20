@@ -285,4 +285,27 @@ describe("headerSafe and header injection", () => {
     expect(out).toContain("Authorization: Bearer abcX-Injected: 1");
     expect(out).not.toMatch(/\r\nX-Injected: 1/);
   });
+
+  it("strips CR/LF from a replace-target header NAME", () => {
+    const out = applyTargets(
+      "GET / HTTP/1.1\r\nHost: h\r\n\r\n",
+      [{ location: "header", name: "X-A\r\nX-Evil: 1", format: "v" }],
+      {},
+    );
+    expect(out).not.toMatch(/\r\nX-Evil: 1\r\n/); // no injected header line
+  });
+
+  it("leaves a JSON array body unchanged (can't set a named field on it)", () => {
+    const out = applyTargets(
+      "POST / HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n[1,2,3]",
+      [{ location: "body", name: "t", format: "SECRET" }],
+      {},
+    );
+    expect(out).toContain("[1,2,3]");
+    expect(out).not.toContain("SECRET"); // token not injected, body not reshaped
+  });
+
+  it("does not throw url-encoding a lone surrogate", () => {
+    expect(() => substituteVars("{{T|url}}", { T: "\uD800" })).not.toThrow();
+  });
 });

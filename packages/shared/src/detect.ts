@@ -78,21 +78,26 @@ function slug(s: string): string {
 function* walkJson(
   value: unknown,
   prefix: string,
+  depth = 0,
 ): Generator<{ path: string; key: string; value: string }> {
   if (value === null || typeof value !== "object") return;
+  // Hostile history can carry JSON nested thousands deep; cap the recursion so
+  // it can't overflow the stack and abort the whole detect run. Real OIDC/
+  // token payloads are shallow, so 100 never truncates a genuine flow.
+  if (depth > 100) return;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const child = value[i];
       const path = `${prefix}[${i}]`;
       if (child !== null && typeof child === "object")
-        yield* walkJson(child, path);
+        yield* walkJson(child, path, depth + 1);
       else if (typeof child === "string") yield { path, key: "", value: child };
     }
   } else {
     for (const [key, child] of Object.entries(value)) {
       const path = prefix === "" ? key : `${prefix}.${key}`;
       if (child !== null && typeof child === "object")
-        yield* walkJson(child, path);
+        yield* walkJson(child, path, depth + 1);
       else if (typeof child === "string") yield { path, key, value: child };
     }
   }

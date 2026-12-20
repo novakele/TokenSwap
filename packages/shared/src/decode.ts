@@ -228,11 +228,16 @@ export function tokenExpMs(value: string): number | undefined {
   const bytes = b64ToBytes(value);
   const haystack = bytes !== undefined ? toText(bytes) : value;
 
-  const saml = /NotOnOrAfter="([^"]+)"/.exec(haystack);
-  if (saml) {
-    const ms = Date.parse(saml[1] ?? "");
-    if (Number.isFinite(ms) && ms > 0) return ms;
+  // A SAML assertion can carry several NotOnOrAfter constraints; use the
+  // earliest valid one (a later hole 401s), and skip unparseable ones so a bad
+  // first value doesn't mask a good later one (then fall through to exp below).
+  let saml: number | undefined;
+  for (const m of haystack.matchAll(/NotOnOrAfter="([^"]+)"/g)) {
+    const ms = Date.parse(m[1] ?? "");
+    if (Number.isFinite(ms) && ms > 0 && (saml === undefined || ms < saml))
+      saml = ms;
   }
+  if (saml !== undefined) return saml;
   const exp = /"exp"\s*:\s*(\d+)/.exec(haystack);
   if (exp) {
     const ms = Number(exp[1]) * 1000;

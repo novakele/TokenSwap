@@ -12,6 +12,14 @@ const ex = (over: Partial<HistoryExchange>): HistoryExchange => ({
 const json = (value: unknown): string =>
   `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(value)}`;
 
+describe("detectFlows hostile input", () => {
+  it("does not crash on a deeply-nested JSON body", () => {
+    let nested: unknown = "deep";
+    for (let i = 0; i < 4000; i++) nested = { a: nested };
+    expect(() => detectFlows([ex({ response: json(nested) })])).not.toThrow();
+  });
+});
+
 describe("detectFlows", () => {
   it("OAuth2: correlates a JSON access_token reused as a Bearer header", () => {
     const flows = detectFlows([

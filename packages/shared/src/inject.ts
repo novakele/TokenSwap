@@ -17,7 +17,7 @@ function applyFilter(value: string, filter: string): string {
   switch (filter) {
     case "url":
       // Percent-encode for a form body or query (base64 `+`/`/`, URLs with `&`).
-      return encodeURIComponent(value);
+      return safeEncode(value);
     case "unhtml":
       // Decode the HTML entities a hidden form field uses (`&amp;` last, so an
       // entity is never decoded twice).
@@ -114,6 +114,16 @@ function safeDecode(s: string): string {
   }
 }
 
+/** Percent-encode without throwing on a lone UTF-16 surrogate (which a regex
+ * capture can grab): replace any unpaired surrogate with U+FFFD first. */
+function safeEncode(s: string): string {
+  try {
+    return encodeURIComponent(s);
+  } catch {
+    return encodeURIComponent(s.replace(/[\uD800-\uDFFF]/g, "\uFFFD"));
+  }
+}
+
 /** UTF-8 byte length of a string, without TextEncoder (kept platform-neutral). */
 export function utf8Length(s: string): number {
   let n = 0;
@@ -140,7 +150,7 @@ export function upsertQuery(
   value: string,
 ): string {
   const pairs = query === "" ? [] : query.split("&").filter((p) => p !== "");
-  const encoded = `${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
+  const encoded = `${safeEncode(name)}=${safeEncode(value)}`;
   let replaced = false;
   const out = pairs.map((p) => {
     const key = p.split("=")[0] ?? "";
@@ -177,7 +187,10 @@ export function setJsonField(
   } catch {
     return body;
   }
-  if (obj === null || typeof obj !== "object") return body;
+  // Arrays are objects too; assigning a named field to one is dropped by
+  // JSON.stringify, which would silently reshape the body without the token.
+  if (obj === null || typeof obj !== "object" || Array.isArray(obj))
+    return body;
   (obj as Record<string, unknown>)[name] = value;
   return JSON.stringify(obj);
 }
@@ -215,7 +228,8 @@ export function applyTargets(
           headerSafe(upsertCookie(getHeader(m, target.name) ?? "", value)),
         );
       } else {
-        setHeader(m, target.name, headerSafe(value));
+        // Sanitize the NAME too: a CRLF in it would inject a header line.
+        setHeader(m, headerSafe(target.name), headerSafe(value));
       }
     } else if (target.location === "query") {
       applyToPath(m, target.name, value);

@@ -73,3 +73,11 @@ describe("hostHeader", () => {
     );
   });
 });
+
+describe("parseAbsoluteUrl control-char host", () => {
+  it("rejects a host carrying CR/LF (header-injection via Location)", () => {
+    expect(
+      parseAbsoluteUrl("https://evil.com\r\nX-Injected: 1/x"),
+    ).toBeUndefined();
+  });
+});

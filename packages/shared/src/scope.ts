@@ -30,7 +30,10 @@ function globToRegExp(glob: string): RegExp {
  */
 export function hostMatches(scope: readonly string[], host: string): boolean {
   const h = host.trim().toLowerCase();
-  if (h === "") return false;
+  // A host carrying a control char never legitimately matches scope; rejecting
+  // it stops a `\n`-embedded host from sneaking past a `*.` wildcard.
+  // eslint-disable-next-line no-control-regex -- control chars are the target
+  if (h === "" || /[\u0000-\u001f\u007f]/.test(h)) return false;
   return scope.some((raw) => {
     const s = raw.trim().toLowerCase();
     if (s === "") return false;

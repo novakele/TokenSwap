@@ -83,9 +83,13 @@ function coerceTarget(value: unknown, where: string): ReplaceTarget {
   ) {
     throw new Error(`${where}.location must be header, body, query or form.`);
   }
+  const name = asString(value.name, `${where}.name`);
   const target: ReplaceTarget = {
     location,
-    name: asString(value.name, `${where}.name`),
+    // Strip CR/LF from a header name at the import/push boundary: an injected
+    // or hand-edited profile could otherwise smuggle extra header lines into
+    // every authenticated request.
+    name: location === "header" ? name.replace(/[\r\n]/g, "") : name,
     format: asString(value.format, `${where}.format`),
   };
   if (value.merge === true) target.merge = true;

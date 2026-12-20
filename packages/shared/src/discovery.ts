@@ -46,7 +46,10 @@ export function discoveryUrl(input: string): string | undefined {
   const s = input.trim();
   if (parseAbsoluteUrl(s) === undefined) return undefined;
   if (/\/\.well-known\//i.test(s)) return s;
-  return `${s.replace(/\/+$/, "")}/.well-known/openid-configuration`;
+  // Drop any query/fragment on the issuer before appending the metadata path,
+  // else the result is a malformed request target.
+  const base = s.split(/[?#]/)[0] ?? s;
+  return `${base.replace(/\/+$/, "")}/.well-known/openid-configuration`;
 }
 
 function str(v: unknown): string | undefined {

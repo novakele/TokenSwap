@@ -40,4 +40,11 @@ describe("looksRiskyRegex", () => {
       expect(looksRiskyRegex(p)).toBe(false);
     }
   });
+
+  it("flags identical-alternation ReDoS but not distinct alternatives", () => {
+    for (const p of ["(a|a)*", "(a|a)+$", "(\\w|\\w)*", "x(a|a){2,}y"])
+      expect(looksRiskyRegex(p)).toBe(true);
+    for (const p of ["(foo|bar)+", "(https?|ftp)*", "(a|b|c)+"])
+      expect(looksRiskyRegex(p)).toBe(false);
+  });
 });

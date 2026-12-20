@@ -135,3 +135,11 @@ describe("buildTokenRequest", () => {
     expect(buildTokenRequest("/token", "password")).toBeUndefined();
   });
 });
+
+describe("discoveryUrl query/fragment", () => {
+  const expected = "https://sso.shop.test/.well-known/openid-configuration";
+  it("drops a query or fragment on the issuer before the well-known path", () => {
+    expect(discoveryUrl("https://sso.shop.test?x=1")).toBe(expected);
+    expect(discoveryUrl("https://sso.shop.test#frag")).toBe(expected);
+  });
+});

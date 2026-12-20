@@ -93,4 +93,15 @@ describe("earliestExpMs", () => {
   it("is undefined when no value carries an expiry", () => {
     expect(earliestExpMs({ A: "abc", B: "def" })).toBeUndefined();
   });
+
+  it("reads the earliest valid SAML NotOnOrAfter, skipping a bad first one", () => {
+    const later = "2023-11-14T22:13:20Z";
+    const earlier = "2023-11-14T22:05:00Z";
+    expect(
+      tokenExpMs(`<a NotOnOrAfter="${later}"/><b NotOnOrAfter="${earlier}"/>`),
+    ).toBe(Date.parse(earlier));
+    expect(
+      tokenExpMs(`<a NotOnOrAfter="not-a-date"/><b NotOnOrAfter="${later}"/>`),
+    ).toBe(Date.parse(later));
+  });
 });

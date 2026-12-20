@@ -36,6 +36,10 @@ export function looksRiskyRegex(pattern: string): boolean {
   // exponential-backtracking trigger.
   return (
     /\([^)]*[*+][^)]*\)[*+]/.test(pattern) ||
-    /\([^)]*[*+][^)]*\)\{\d+,\d*\}/.test(pattern)
+    /\([^)]*[*+][^)]*\)\{\d+,\d*\}/.test(pattern) ||
+    // A quantified group with two identical alternatives — (a|a)+, (\w|\w)* —
+    // is the overlapping-alternation ReDoS; the \1 backreference keeps safe
+    // distinct alternatives like (foo|bar)+ from matching.
+    /\(([^)|]+)\|\1\)(?:[*+]|\{\d+,\d*\})/.test(pattern)
   );
 }

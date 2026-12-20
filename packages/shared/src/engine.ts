@@ -14,6 +14,7 @@ import {
   type SimpleResponse,
 } from "./http";
 import { headerSafe, substituteVars, upsertCookie, utf8Length } from "./inject";
+import { hostMatches } from "./scope";
 import type { Profile } from "./types";
 import { hostHeader, resolveLocation, type UrlParts } from "./url";
 
@@ -82,10 +83,16 @@ function buildFollow(
   status: number,
   location: string,
   jar: CookieJar,
+  knownHost: (host: string) => boolean,
 ): { req: SendRequest; parts: UrlParts } | undefined {
   const parts = resolveLocation(prev, location);
   if (parts === undefined) return undefined;
-  const keepMethod = status === 307 || status === 308;
+  // 307/308 preserve the request body — which on a login step holds the
+  // credentials. Only resend it to a host the profile already knows; an open
+  // redirect to an off-scope host would otherwise leak the credentials there.
+  // Unknown hosts are still followed, but downgraded to a bodyless GET.
+  const keepMethod =
+    (status === 307 || status === 308) && knownHost(parts.host);
   const prevMsg = parseMessage(prevRaw);
   const method = keepMethod ? startLineParts(prevRaw).method : "GET";
   const body = keepMethod ? prevMsg.body : "";
@@ -120,6 +127,15 @@ export async function runSequenceSession(
   const jar = emptyJar();
   const follow = profile.followRedirects === true;
   const lastStep = profile.sequence.length - 1;
+  // Hosts the profile already involves: its login-sequence steps plus its
+  // replay scope. A redirect carrying the credential body may only target one
+  // of these (see buildFollow).
+  const stepHosts = new Set(
+    profile.sequence.map((s) => s.host.trim().toLowerCase()),
+  );
+  const knownHost = (host: string): boolean =>
+    stepHosts.has(host.trim().toLowerCase()) ||
+    hostMatches(profile.hosts ?? [], host);
   for (const [index, step] of profile.sequence.entries()) {
     const raw = withJarCookies(
       substituteVars(step.raw, vars),
@@ -144,7 +160,14 @@ export async function runSequenceSession(
     while (follow && isRedirect(response.status) && hops < MAX_REDIRECTS) {
       const location = response.headers["location"]?.[0];
       if (location === undefined) break;
-      const next = buildFollow(parts, prevRaw, response.status, location, jar);
+      const next = buildFollow(
+        parts,
+        prevRaw,
+        response.status,
+        location,
+        jar,
+        knownHost,
+      );
       if (next === undefined) break;
       response = await send(next.req);
       addSetCookies(jar, next.parts.host, response.headers["set-cookie"] ?? []);
