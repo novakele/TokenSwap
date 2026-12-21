@@ -442,7 +442,8 @@ const scopeMode = computed<string>({
     const p = active.value;
     if (!p) return "manual";
     if (p.scopeFollowCurrent === true) return "current";
-    if (p.scopeId !== undefined) return p.scopeId;
+    if (p.scopeId !== undefined)
+      return p.scopeId === currentScopeId.value ? "current" : p.scopeId;
     return "manual";
   },
   set: (mode) => {
@@ -464,9 +465,15 @@ const scopeMode = computed<string>({
   },
 });
 
-/** Name of Caido's currently selected scope (for the "Active scope" option). */
-const currentScopeName = computed<string | undefined>(
+/** Caido's active scope, shown by its own name as the "follow current" entry. */
+const activeScopeName = computed<string | undefined>(
   () => caidoScopes.value.find((s) => s.id === currentScopeId.value)?.name,
+);
+
+/** The other scopes, offered by name to pin to — the active one is left out
+ *  because it is already the follow-current entry (so no name appears twice). */
+const namedScopeOptions = computed<CaidoScope[]>(() =>
+  caidoScopes.value.filter((s) => s.id !== currentScopeId.value),
 );
 
 /** Name of the scope the active profile is linked to (for the hint line). */
@@ -886,41 +893,34 @@ async function onImportFile(event: Event): Promise<void> {
           <h2 class="mb-2 text-caption font-bold uppercase text-fg-muted">
             Scope
           </h2>
-          <label
-            v-if="caidoScopes.length > 0"
-            for="ts-scope-src"
-            class="mb-1 block text-caption text-fg-muted"
-            >Hosts from</label
-          >
           <select
             v-if="caidoScopes.length > 0"
             id="ts-scope-src"
             v-model="scopeMode"
             class="mb-2 w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1"
           >
+            <option
+              v-if="activeScopeName || active?.scopeFollowCurrent"
+              value="current"
+            >
+              {{ activeScopeName ?? "(none selected)" }}
+            </option>
+            <option v-for="s in namedScopeOptions" :key="s.id" :value="s.id">
+              {{ s.name }}
+            </option>
             <option value="manual">Enter hosts manually</option>
-            <option value="current">
-              Active Caido scope{{
-                currentScopeName ? " — " + currentScopeName : " (none selected)"
-              }}
-            </option>
-            <option v-for="s in caidoScopes" :key="s.id" :value="s.id">
-              Caido scope: {{ s.name }}
-            </option>
           </select>
-          <label for="ts-hosts" class="mb-1 block text-caption text-fg-muted"
-            >Apply to hosts</label
-          >
-          <input
-            id="ts-hosts"
-            v-model="hostsText"
-            type="text"
-            :readonly="scopeIsLinked"
-            :class="[
-              'w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1',
-              scopeIsLinked ? 'text-fg-muted opacity-70' : '',
-            ]"
-          />
+          <template v-if="scopeMode === 'manual'">
+            <label for="ts-hosts" class="mb-1 block text-caption text-fg-muted"
+              >Apply to hosts</label
+            >
+            <input
+              id="ts-hosts"
+              v-model="hostsText"
+              type="text"
+              class="w-full rounded border border-line-subtle bg-surface-subtle px-2 py-1"
+            />
+          </template>
           <p v-if="excludeText !== ''" class="mt-1 text-caption text-fg-muted">
             Excluded: <span class="font-mono">{{ excludeText }}</span>
           </p>
