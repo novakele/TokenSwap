@@ -7,7 +7,6 @@ Keep an authenticated session alive while you test, for [Caido](https://caido.io
 ![TokenSwap detecting a login from captured traffic and filling in a profile to review](images/detect.gif)
 
 - [What it does](#what-it-does)
-- [Install](#install)
 - [Detect from history](#detect-from-history)
 - [Set up a profile by hand](#set-up-a-profile-by-hand)
 - [Extract: capture a token](#extract-capture-a-token)
@@ -18,6 +17,7 @@ Keep an authenticated session alive while you test, for [Caido](https://caido.io
 - [Profiles: save, switch, import/export](#profiles-save-switch-importexport)
 - [Test run](#test-run)
 - [Secrets are redacted](#secrets-are-redacted)
+- [Install](#install)
 - [Build from source](#build-from-source)
 - [Licence](#licence)
 
@@ -34,16 +34,6 @@ From then on, TokenSwap obtains a token when one is needed and replaces it in yo
 Not every session is a bearer token. For a **SAML / SSO** login — a chain of redirects through an identity provider that ends in a session cookie — turn on **Follow redirects during login** and **Replay session cookies**, and TokenSwap drives the whole handshake and replays the resulting cookies. See [SAML / SSO](#saml--sso-a-browser-login-tokenswap-drives-for-you).
 
 You can build this by hand, or let **[Detect from history](#detect-from-history)** propose it from traffic you have already captured.
-
-## Install
-
-You need Caido.
-
-1. Download `plugin_package.zip` from the [latest release](https://github.com/novakele/TokenSwap/releases/latest) (each release is signed), or build it yourself (see [Build from source](#build-from-source)). **Do not unzip it.**
-2. In Caido, open **Plugins** in the left sidebar, click **Install Package**, and choose the zip.
-3. Open **TokenSwap** from the sidebar.
-
-**One required step:** TokenSwap only runs for hosts you map to it. Open **Settings → Upstream Plugins** and add a rule pointing your target host at TokenSwap. Without it, Caido never asks the plugin to touch your traffic. (Detect and Test run work without this step — it is only needed for live injection into your traffic.)
 
 ## Detect from history
 
@@ -260,6 +250,16 @@ Only the status, response length and the verdict are shown — never the respons
 ## Secrets are redacted
 
 Tokens are secrets. TokenSwap hides captured values in the Test run panel until you choose to show them, never records a token, and never shows a secret's length. Check the preview before you share it.
+
+## Install
+
+You need Caido.
+
+1. Download `plugin_package.zip` from the [latest release](https://github.com/novakele/TokenSwap/releases/latest) (each release is signed), or build it yourself (see [Build from source](#build-from-source)). **Do not unzip it.**
+2. In Caido, open **Plugins** in the left sidebar, click **Install Package**, and choose the zip.
+3. Open **TokenSwap** from the sidebar.
+
+**One required step:** TokenSwap only runs for hosts you map to it. Open **Settings → Upstream Plugins** and add a rule pointing your target host at TokenSwap. Without it, Caido never asks the plugin to touch your traffic. (Detect and Test run work without this step — it is only needed for live injection into your traffic.)
 
 ## Build from source
 
