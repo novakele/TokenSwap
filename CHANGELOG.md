@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.2]
+
+- **Clearer scope picker.** When you have Caido scopes defined, the **Scope** dropdown now lists them by name, with the **active scope first** — pick it to follow whichever scope is selected in Caido (the hosts update when you switch), or pick another named scope to pin it. The old generic *Hosts from → Active Caido scope* wording is gone, and the **Apply to hosts** box now appears only when you choose **Enter hosts manually**, so a linked scope is less cluttered. Same underlying behaviour.
+
 ## [0.2.1]
 
 Hardening and bug fixes from an adversarial review. No visible feature changes.
