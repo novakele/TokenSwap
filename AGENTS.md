@@ -84,6 +84,10 @@ These type-check against `@caido/sdk-backend` / `@caido/sdk-frontend` 0.57 — t
 
 For a scripted end-to-end check against disposable vulnerable apps — JWT (VAmPI), OAuth2/OIDC + discovery (a bundled mock), CSRF + session cookie (DVWA) and SAML SSO (SimpleSAMLphp), each proven **gated without TokenSwap, authed with it** — use the **live-injection rig** in `scripts/rig/` (`README.md` there has the full workflow, run on the `dva-docker.incus` lab VM). Run it after any backend change; the anti-lockout matrix and the pictures pipeline use the same `caido-cli` + `caido-pictures` setup.
 
+## Versioning
+
+Version is `MAJOR.MINOR.PATCH` (currently `0.X.Y`). A **new feature or capability** bumps the **minor** and resets the patch (`0.1.7 → 0.2.0`); a **fix** for an existing feature bumps the **patch** (`0.2.0 → 0.2.1`).
+
 ## Release
 
 Forgejo (`git.breakme.ca/reparationlanglois/TokenSwap`) is the source. It mirrors to GitHub (`novakele/TokenSwap`), where the Caido store reads releases. **Never commit, merge or tag on GitHub:** the mirror overwrites it.
