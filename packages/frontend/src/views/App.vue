@@ -58,6 +58,7 @@ const methodOptions = [
   { id: "regex", label: "Regex" },
   { id: "json", label: "JSON path" },
   { id: "header", label: "Header" },
+  { id: "soap", label: "SOAP" },
 ] as const;
 const fromOptions = [
   { id: "body", label: "Body" },
@@ -68,6 +69,7 @@ const locationOptions = [
   { id: "body", label: "Body (JSON)" },
   { id: "form", label: "Form" },
   { id: "query", label: "Query" },
+  { id: "wsse", label: "WS-Security" },
 ] as const;
 const refreshOptions = [
   { id: "missing", label: "When missing" },
@@ -1142,6 +1144,14 @@ async function onImportFile(event: Event): Promise<void> {
               This pattern nests quantifiers (e.g. <code>(a+)+</code>) and can
               be very slow on some inputs. Consider a simpler, anchored pattern.
             </p>
+            <p
+              v-if="r.method === 'soap'"
+              class="mb-2 text-caption text-fg-muted"
+            >
+              Reads the trimmed text of the SOAP element with this local-name
+              (namespace ignored), e.g. <code>BinarySecurityToken</code> or
+              <code>Assertion</code>. A SOAP Fault yields no token.
+            </p>
             <div
               v-if="r.method === 'regex'"
               class="mb-2 flex items-center justify-between"
@@ -1222,6 +1232,15 @@ async function onImportFile(event: Event): Promise<void> {
                 class="w-3/5 rounded border border-line-subtle bg-surface-subtle px-2 py-1 font-mono text-caption"
               />
             </div>
+            <p
+              v-if="t.location === 'wsse'"
+              class="mt-2 text-caption text-fg-muted"
+            >
+              Injects into a <code>wsse:Security</code> header of the request's
+              SOAP envelope (created if absent; SOAP 1.1 and 1.2). Name is the
+              token element, default <code>BinarySecurityToken</code>; value is
+              the token, e.g. <code v-pre>{{ TOKEN }}</code>.
+            </p>
             <label
               v-if="
                 t.location === 'header' && t.name.toLowerCase() === 'cookie'

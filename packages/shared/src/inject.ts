@@ -5,6 +5,7 @@ import {
   serializeMessage,
   setHeader,
 } from "./http";
+import { injectWsse } from "./soap";
 import type { ReplaceTarget } from "./types";
 
 /** A `{{VAR}}` reference, optionally with a pipe chain of filters applied left
@@ -233,6 +234,12 @@ export function applyTargets(
       }
     } else if (target.location === "query") {
       applyToPath(m, target.name, value);
+    } else if (target.location === "wsse") {
+      const next = injectWsse(m.body, value, target.name);
+      if (next !== m.body) {
+        m.body = next;
+        setHeader(m, "Content-Length", String(utf8Length(next)));
+      }
     } else {
       const next =
         target.location === "form"

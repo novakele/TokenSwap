@@ -1,7 +1,7 @@
 /** The configuration model, shared by the backend and the frontend. */
 
-export type ExtractMethod = "regex" | "json" | "header";
-export type ReplaceLocation = "header" | "body" | "query" | "form";
+export type ExtractMethod = "regex" | "json" | "header" | "soap";
+export type ReplaceLocation = "header" | "body" | "query" | "form" | "wsse";
 
 /** One request in the login sequence. `raw` may contain `{{VAR}}` holes. */
 export interface SequenceStep {
@@ -19,7 +19,8 @@ export interface ExtractionRule {
   /** Variable name, referenced elsewhere as `{{name}}`, e.g. ACCESS_TOKEN. */
   name: string;
   method: ExtractMethod;
-  /** Regex source, JSON path, or header name, depending on `method`. */
+  /** Regex source, JSON path, header name, or (for `soap`) the local-name of
+   * the element to read from the SOAP body/envelope, depending on `method`. */
   pattern: string;
   /** Which part of the response to read (ignored for the header method). */
   from: "body" | "headers";
@@ -30,7 +31,8 @@ export interface ExtractionRule {
 /** Where to put a captured value in each outgoing request. */
 export interface ReplaceTarget {
   location: ReplaceLocation;
-  /** Header name, query key, JSON body key, or form field name. */
+  /** Header name, query key, JSON body key, form field name, or (for `wsse`)
+   * the WS-Security token element local-name (default `BinarySecurityToken`). */
   name: string;
   /** Value template, e.g. `Bearer {{ACCESS_TOKEN}}`. */
   format: string;

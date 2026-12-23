@@ -1,6 +1,7 @@
 import type { SimpleResponse } from "./http";
 import { getJsonPath } from "./jsonpath";
 import { compileRegex, looksRiskyRegex } from "./regex";
+import { soapElementText, soapHasFault } from "./soap";
 import type { ExtractionRule } from "./types";
 
 function tryParseJson(text: string): unknown {
@@ -15,7 +16,8 @@ function tryParseJson(text: string): unknown {
  * Pull the value named by one rule out of a response, or undefined when it is
  * not there. `header` reads a response header by name; `regex` matches against
  * the body or the header block (capture group 1 if present, else the whole
- * match); `json` reads a JSON path from the body.
+ * match); `json` reads a JSON path from the body; `soap` reads the trimmed
+ * text of the SOAP element named by `pattern` (a SOAP Fault yields no token).
  */
 export function extractToken(
   rule: ExtractionRule,
@@ -48,5 +50,10 @@ export function extractToken(
     }
     case "json":
       return getJsonPath(tryParseJson(response.body), rule.pattern);
+    case "soap":
+      // A Fault is an error response, not a token. Like the other methods, a
+      // miss returns undefined rather than failing the whole login sequence.
+      if (soapHasFault(response.body)) return undefined;
+      return soapElementText(response.body, rule.pattern);
   }
 }

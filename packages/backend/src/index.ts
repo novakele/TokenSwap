@@ -21,6 +21,7 @@ import {
   headerSafe,
   type HistoryExchange,
   type InjectionEvent,
+  injectWsse,
   isCookieMerge,
   jarHasHost,
   LOGIN_TIMEOUT_MS,
@@ -833,6 +834,9 @@ export function init(sdk: SDK<API>) {
           }
         } else if (target.location === "query") {
           spec.setQuery(upsertQuery(spec.getQuery(), target.name, value));
+        } else if (target.location === "wsse") {
+          const body = spec.getBody()?.toText() ?? "";
+          spec.setBody(new Body(injectWsse(body, value, target.name)));
         } else {
           const body = spec.getBody()?.toText() ?? "";
           const next =

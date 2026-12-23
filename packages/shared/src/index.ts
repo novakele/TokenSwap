@@ -4,6 +4,7 @@ export * from "./http";
 export * from "./jsonpath";
 export * from "./extract";
 export * from "./inject";
+export * from "./soap";
 export * from "./cookies";
 export * from "./url";
 export * from "./engine";

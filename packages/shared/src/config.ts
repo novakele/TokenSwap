@@ -57,8 +57,13 @@ function coerceStep(value: unknown, where: string): SequenceStep {
 function coerceRule(value: unknown, where: string): ExtractionRule {
   if (!isObject(value)) throw new Error(`${where} must be an object.`);
   const method = value.method;
-  if (method !== "regex" && method !== "json" && method !== "header") {
-    throw new Error(`${where}.method must be regex, json or header.`);
+  if (
+    method !== "regex" &&
+    method !== "json" &&
+    method !== "header" &&
+    method !== "soap"
+  ) {
+    throw new Error(`${where}.method must be regex, json, header or soap.`);
   }
   const from = value.from === "headers" ? "headers" : "body";
   const rule: ExtractionRule = {
@@ -79,9 +84,12 @@ function coerceTarget(value: unknown, where: string): ReplaceTarget {
     location !== "header" &&
     location !== "body" &&
     location !== "query" &&
-    location !== "form"
+    location !== "form" &&
+    location !== "wsse"
   ) {
-    throw new Error(`${where}.location must be header, body, query or form.`);
+    throw new Error(
+      `${where}.location must be header, body, query, form or wsse.`,
+    );
   }
   const name = asString(value.name, `${where}.name`);
   const target: ReplaceTarget = {
